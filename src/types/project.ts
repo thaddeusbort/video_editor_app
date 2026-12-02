@@ -4,11 +4,13 @@
 
 /**
  * Bump this whenever the shape of `Project` (or anything nested in it)
- * changes in a way that isn't purely additive-and-optional. This is the
- * single place both sides read the "current" version from; `load_project`
- * is responsible for rejecting/migrating files written by older versions.
+ * changes in a way that isn't purely additive-and-optional. Mirrors
+ * `SCHEMA_VERSION` in models.rs; `load_project` (Rust) upgrades older files
+ * via migrations.rs, so the frontend only ever sees the current version.
+ *
+ * History: 1 = initial; 2 = added `Project.devices`.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export interface GpsCoord {
   lat: number;
@@ -52,6 +54,7 @@ export interface Clip {
   sourceFileId: string;
   inOutRanges: InOutRange[];
   include: boolean;
+  /** `Device.id` this clip was shot on; null = unknown. */
   deviceNicknameId: string | null;
   manualOverrides: ManualOverrides | null;
 }
@@ -62,6 +65,20 @@ export interface Project {
   modifiedAt: string;
   sourceFiles: SourceFile[];
   clips: Clip[];
+  devices: Device[];
+}
+
+/** A camera, phone or drone that shot clips in this project. */
+export interface Device {
+  id: string;
+  /** Display name, e.g. "Drone" or "Sam's phone". Editable. */
+  nickname: string;
+  /**
+   * Make/model the device was detected from, used to put newly imported
+   * clips on it. Both null for devices added by hand.
+   */
+  make: string | null;
+  model: string | null;
 }
 
 /** Per-file diagnostic from an import run. Not persisted in the project file. */

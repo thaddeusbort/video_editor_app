@@ -9,39 +9,8 @@ import {
   UNKNOWN_DAY,
 } from "./timeline.ts";
 import { cullStats, setClipInclude } from "./culling.ts";
-import type { Project } from "../types/project.ts";
+import { project } from "./testFixtures.ts";
 
-function project(files: { name: string; capturedAt: string | null; seconds?: number }[]): Project {
-  return {
-    schemaVersion: 1,
-    createdAt: "2026-01-01T00:00:00Z",
-    modifiedAt: "2026-01-01T00:00:00Z",
-    sourceFiles: files.map((f, i) => ({
-      id: `s${i}`,
-      path: `/v/${f.name}`,
-      hash: `h${i}`,
-      filename: f.name,
-      durationSeconds: f.seconds ?? 10,
-      make: null,
-      model: null,
-      capturedAt: f.capturedAt,
-      gps: null,
-      width: null,
-      height: null,
-      fps: null,
-      thumbnailPath: null,
-      rawMetadata: {},
-    })),
-    clips: files.map((f, i) => ({
-      id: `c${i}`,
-      sourceFileId: `s${i}`,
-      inOutRanges: [{ startSeconds: 0, endSeconds: f.seconds ?? 10 }],
-      include: true,
-      deviceNicknameId: null,
-      manualOverrides: null,
-    })),
-  };
-}
 
 test("parseCapturedAt keeps the recorded wall-clock time and offset", () => {
   assert.deepEqual(parseCapturedAt("2024-12-10T09:00:00+13:00"), {
@@ -109,6 +78,7 @@ test("setClipInclude changes only the target clip and returns a new project", ()
   assert.equal(before.clips[1].include, true, "original untouched");
   assert.deepEqual(after.clips.map((c) => c.include), [true, false]);
   assert.equal(after.clips[0], before.clips[0], "unchanged clips keep identity");
+  assert.equal(setClipInclude(after, "c1", false), after, "no-op returns the same project");
 });
 
 test("cullStats totals kept clips by their in/out ranges", () => {

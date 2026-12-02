@@ -8,9 +8,12 @@
 use serde::{Deserialize, Serialize};
 
 /// Bump this whenever `Project`'s shape changes in a way that isn't purely
-/// additive-and-optional. `load_project` uses this to reject files written
-/// by an incompatible future version instead of silently misreading them.
-pub const SCHEMA_VERSION: u32 = 1;
+/// additive-and-optional, and add the matching upgrade step to
+/// `migrations.rs`. `load_project` upgrades older files and rejects files
+/// written by a newer version instead of silently misreading them.
+///
+/// History: 1 = initial; 2 = added `Project.devices`.
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,6 +67,7 @@ pub struct Clip {
     pub source_file_id: String,
     pub in_out_ranges: Vec<InOutRange>,
     pub include: bool,
+    /// `Device.id` of the device this clip was shot on; `None` = unknown.
     pub device_nickname_id: Option<String>,
     pub manual_overrides: Option<ManualOverrides>,
 }
@@ -76,6 +80,25 @@ pub struct Project {
     pub modified_at: String,
     pub source_files: Vec<SourceFile>,
     pub clips: Vec<Clip>,
+    /// Cameras/phones/drones in the project, each with a user-editable name.
+    /// Defaulted only so version-1 files (which lack it) can be read for
+    /// migration.
+    #[serde(default)]
+    pub devices: Vec<Device>,
+}
+
+/// A camera, phone or drone that shot clips in this project.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub id: String,
+    /// Display name, e.g. "Drone" or "Sam's phone". Editable.
+    pub nickname: String,
+    /// Make/model this device was detected from, used to put newly imported
+    /// clips on it. Both `None` for devices the user added by hand, which
+    /// are never matched automatically.
+    pub make: Option<String>,
+    pub model: Option<String>,
 }
 
 /// Diagnostic for a single file that failed (or partially failed) during an

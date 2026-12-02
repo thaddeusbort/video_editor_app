@@ -115,12 +115,22 @@ npm run tauri dev
    | <kbd>K</kbd> | Keep, then move to the next clip |
    | <kbd>X</kbd> | Reject, then move to the next clip |
    | <kbd>Space</kbd> | Toggle keep/reject without moving |
+   | <kbd>1</kbd>–<kbd>9</kbd> | Move the clip to that device (numbered in the Devices list), then next |
+   | <kbd>0</kbd> | Mark the clip's device as unknown, then next |
    | <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd> | Save |
 
-   The **All / Kept / Rejected** buttons filter the grid. The summary line
-   shows how many clips are kept and the running length of the kept clips.
-3. **Save / Save as… / Open project….** Keep/reject decisions are stored in
-   the project file. Importing, opening another project or closing the
+   The **All / Kept / Rejected** buttons and the **Device** menu filter the
+   grid. The summary line shows how many clips are kept and the running
+   length of the kept clips.
+3. **Name your devices.** Import groups clips into devices by the camera
+   make/model in their metadata. In the **Devices** list, rename them
+   ("Drone", "Sam's phone"). Two identical phones look the same in
+   metadata, so to split them: **Add device**, then move clips to it with
+   the menu on each clip, or filter to that phone's clips and press the new
+   device's number on each clip that belongs to it.
+4. **Save / Save as… / Open project….** Keep/reject decisions and devices
+   are stored in the project file. Project files from older versions of the
+   app open normally and are upgraded when you save. Importing, opening another project or closing the
    window asks first if there are unsaved changes.
 
 Capture times are shown as the local time the camera recorded (a clip shot
@@ -177,9 +187,16 @@ PROJECT_JSON_PATH=/path/to/project.json cargo run --example roundtrip_smoke_test
   into days, apply keep/reject edits and total the kept duration from each
   clip's in/out ranges. The project lives in React state and is persisted
   through `save_project`; no state-management library.
+- **Devices**: `src-tauri/src/devices.rs` creates a device per detected
+  make/model on import and assigns clips to them; `src/lib/devices.ts`
+  holds the rename/add/remove/reassign edits.
+- **Schema upgrades**: `src-tauri/src/migrations.rs` walks older project
+  files forward one schema version at a time when they're opened (v1 → v2
+  builds devices). A schema bump means: bump `SCHEMA_VERSION` in both type
+  files and add one step there.
 - **Saving**: `save_project` stamps `modifiedAt` and writes via a temp file
   plus rename, so an interrupted save can't leave a half-written project.
-  `load_project` rejects files whose `schemaVersion` it doesn't support.
+  `load_project` upgrades older files and refuses ones from a newer version.
 
 ## Roadmap
 
@@ -204,9 +221,10 @@ before work starts. The data model already reserves fields for steps 2-3
       All/Kept/Rejected filter and kept-duration total
 - [ ] Clip preview player. Needs the asset-protocol scope widened from the
       thumbnail cache to source video folders **(decide: scope approach)**
-- [ ] Device nicknames ("Drone", "Sam's phone"): a device list on `Project`
-      referenced by `Clip.deviceNicknameId`. First schema bump to v2,
-      with `load_project` migrating v1 files instead of rejecting them
+- [x] Device nicknames ("Drone", "Sam's phone"): devices detected from
+      make/model, renamable, plus hand-added devices for telling identical
+      phones apart; device filter and 0–9 shortcuts. Schema v2, with v1
+      files upgraded on open
 - [ ] Manual date/device overrides, including "shift every clip from this
       device by N hours" for cameras with a wrong clock
 - [x] Unsaved-changes tracking and a prompt before import, open or closing

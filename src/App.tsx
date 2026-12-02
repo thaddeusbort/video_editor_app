@@ -5,8 +5,24 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { importFolder, loadProject, saveProject } from "./lib/api";
 import { formatDuration } from "./lib/format";
 import { buildTimeline, type TimelineDay } from "./lib/timeline";
-import { cullStats, setClipInclude } from "./lib/culling";
+import {
+  ALL_DEVICES,
+  clipPassesFilters,
+  cullStats,
+  setClipInclude,
+  UNKNOWN_DEVICE,
+  type DeviceFilter,
+  type KeepFilter,
+} from "./lib/culling";
+import {
+  addDevice,
+  assignClipDevice,
+  countClipsByDevice,
+  removeDevice,
+  renameDevice,
+} from "./lib/devices";
 import ClipGrid from "./components/ClipGrid";
+import DevicesPanel from "./components/DevicesPanel";
 import ImportProgressView from "./components/ImportProgressView";
 import {
   IMPORT_PROGRESS_EVENT,
@@ -18,7 +34,6 @@ import {
 const PROJECT_FILTERS = [{ name: "Video project", extensions: ["json"] }];
 
 type Busy = "importing" | "saving" | "loading" | null;
-type Filter = "all" | "kept" | "rejected";
 
 export default function App() {
   const [folderPath, setFolderPath] = useState<string | null>(null);
@@ -29,16 +44,25 @@ export default function App() {
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<KeepFilter>("all");
+  const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>(ALL_DEVICES);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
 
   const timeline = useMemo(() => (project ? buildTimeline(project) : []), [project]);
-  const visibleDays = useMemo(() => applyFilter(timeline, filter), [timeline, filter]);
+  const visibleDays = useMemo(
+    () => applyFilters(timeline, filter, deviceFilter),
+    [timeline, filter, deviceFilter],
+  );
   const visibleOrder = useMemo(
     () => visibleDays.flatMap((d) => d.items.map((i) => i.clip.id)),
     [visibleDays],
   );
   const stats = useMemo(() => cullStats(project?.clips ?? []), [project]);
+  const deviceCounts = useMemo(
+    () => (project ? countClipsByDevice(project) : new Map()),
+    [project],
+  );
+  const devices = project?.devices ?? [];
 
   // If the selected clip is no longer visible (new project, filter change),
   // fall back to the first visible clip.
@@ -85,6 +109,7 @@ export default function App() {
   function showProject(next: Project) {
     setProject(next);
     setFilter("all");
+    setDeviceFilter(ALL_DEVICES);
     setSelectedClipId(null); // the effect above selects the first clip
   }
 
@@ -158,31 +183,59 @@ export default function App() {
 
   // ---- Culling ------------------------------------------------------------
 
-  /**
-   * Sets a clip's keep/reject state. With `advance`, selection moves to the
-   * next clip (fast culling). If the change hides the clip under the current
-   * filter, selection moves to a neighbour so it never lands on nothing.
-   */
-  function setInclude(clipId: string, include: boolean, advance: boolean) {
+  /** Applies a project-level edit, marking the project unsaved if it changed. */
+  function updateProject(edit: (p: Project) => Project) {
     if (!project) return;
-    const clip = project.clips.find((c) => c.id === clipId);
-    if (!clip) return;
-    const changed = clip.include !== include;
+    const next = edit(project);
+    if (next !== project) {
+      setProject(next);
+      setDirty(true);
+    }
+  }
+
+  /**
+   * Applies an edit to one clip. With `advance`, selection moves to the next
+   * clip (fast culling). If the edit hides the clip under the current
+   * filters, selection moves to a neighbour so it never lands on nothing.
+   */
+  function editClip(clipId: string, edit: (p: Project) => Project, advance: boolean) {
+    if (!project) return;
+    const next = edit(project);
+    const changed = next !== project;
+    const updated = next.clips.find((c) => c.id === clipId);
+    const leavesView = changed && !!updated && !clipPassesFilters(updated, filter, deviceFilter);
     const i = visibleOrder.indexOf(clipId);
-    const leavesView = changed && filter !== "all";
     if (changed) {
-      setProject(setClipInclude(project, clipId, include));
+      setProject(next);
       setDirty(true);
     }
     if (advance || leavesView) {
-      const next = visibleOrder[i + 1] ?? (leavesView ? visibleOrder[i - 1] ?? null : clipId);
-      setSelectedClipId(next);
+      const after = visibleOrder[i + 1] ?? (leavesView ? visibleOrder[i - 1] ?? null : clipId);
+      setSelectedClipId(after);
     }
   }
+
+  const setInclude = (clipId: string, include: boolean, advance: boolean) =>
+    editClip(clipId, (p) => setClipInclude(p, clipId, include), advance);
 
   function toggleInclude(clipId: string) {
     const clip = project?.clips.find((c) => c.id === clipId);
     if (clip) setInclude(clipId, !clip.include, false);
+  }
+
+  const assignDevice = (clipId: string, deviceId: string | null, advance = false) =>
+    editClip(clipId, (p) => assignClipDevice(p, clipId, deviceId), advance);
+
+  function handleAddDevice(): string {
+    const { project: next, deviceId } = addDevice(project!, "New device");
+    setProject(next);
+    setDirty(true);
+    return deviceId;
+  }
+
+  function handleRemoveDevice(deviceId: string) {
+    updateProject((p) => removeDevice(p, deviceId));
+    if (deviceFilter === deviceId) setDeviceFilter(ALL_DEVICES);
   }
 
   // The listener is registered once and always calls the latest handler, so
@@ -224,6 +277,23 @@ export default function App() {
       case " ":
         if (current) toggleInclude(current);
         break;
+      case "0":
+        if (current) assignDevice(current, null, true);
+        break;
+      case "1":
+      case "2":
+      case "3":
+      case "4":
+      case "5":
+      case "6":
+      case "7":
+      case "8":
+      case "9": {
+        const device = devices[Number(e.key) - 1];
+        if (!current || !device) return;
+        assignDevice(current, device.id, true);
+        break;
+      }
       default:
         return;
     }
@@ -292,10 +362,25 @@ export default function App() {
                 Rejected ({rejected})
               </FilterButton>
             </span>
+            <label>
+              Device{" "}
+              <select value={deviceFilter} onChange={(e) => setDeviceFilter(e.target.value)}>
+                <option value={ALL_DEVICES}>All devices</option>
+                {devices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.nickname} ({deviceCounts.get(d.id)?.total ?? 0})
+                  </option>
+                ))}
+                <option value={UNKNOWN_DEVICE}>
+                  Unknown device ({deviceCounts.get(null)?.total ?? 0})
+                </option>
+              </select>
+            </label>
           </div>
           <p className="shortcuts">
             <kbd>←</kbd> <kbd>→</kbd> move · <kbd>K</kbd> keep &amp; next · <kbd>X</kbd> reject
-            &amp; next · <kbd>Space</kbd> toggle · <kbd>Ctrl</kbd>+<kbd>S</kbd> save
+            &amp; next · <kbd>Space</kbd> toggle · <kbd>1</kbd>–<kbd>9</kbd> set device &amp; next
+            · <kbd>0</kbd> unknown device · <kbd>Ctrl</kbd>+<kbd>S</kbd> save
           </p>
 
           {importErrors.length > 0 && (
@@ -313,11 +398,21 @@ export default function App() {
             </details>
           )}
 
+          <DevicesPanel
+            devices={devices}
+            counts={deviceCounts}
+            onRename={(id, nickname) => updateProject((p) => renameDevice(p, id, nickname))}
+            onAdd={handleAddDevice}
+            onRemove={handleRemoveDevice}
+          />
+
           <ClipGrid
             days={visibleDays}
+            devices={devices}
             selectedClipId={selectedClipId}
             onSelect={setSelectedClipId}
             onToggleInclude={toggleInclude}
+            onAssignDevice={(clipId, deviceId) => assignDevice(clipId, deviceId)}
           />
         </>
       )}
@@ -325,11 +420,14 @@ export default function App() {
   );
 }
 
-function applyFilter(days: TimelineDay[], filter: Filter): TimelineDay[] {
-  if (filter === "all") return days;
-  const wantInclude = filter === "kept";
+function applyFilters(
+  days: TimelineDay[],
+  keep: KeepFilter,
+  device: DeviceFilter,
+): TimelineDay[] {
+  if (keep === "all" && device === ALL_DEVICES) return days;
   return days
-    .map((d) => ({ ...d, items: d.items.filter((i) => i.clip.include === wantInclude) }))
+    .map((d) => ({ ...d, items: d.items.filter((i) => clipPassesFilters(i.clip, keep, device)) }))
     .filter((d) => d.items.length > 0);
 }
 
@@ -339,9 +437,9 @@ function FilterButton({
   onPick,
   children,
 }: {
-  value: Filter;
-  current: Filter;
-  onPick: (f: Filter) => void;
+  value: KeepFilter;
+  current: KeepFilter;
+  onPick: (f: KeepFilter) => void;
   children: React.ReactNode;
 }) {
   return (

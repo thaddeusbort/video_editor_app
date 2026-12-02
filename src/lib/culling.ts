@@ -4,11 +4,15 @@
 // No runtime imports, so this module can run under `node --test` as-is.
 import type { Clip, Project } from "../types/project";
 
-/** Returns a copy of the project with one clip's `include` flag set. */
+/**
+ * Returns a copy of the project with one clip's `include` flag set, or the
+ * same project if it was already set (so callers can detect no-ops).
+ */
 export function setClipInclude(project: Project, clipId: string, include: boolean): Project {
+  if (!project.clips.some((c) => c.id === clipId && c.include !== include)) return project;
   return {
     ...project,
-    clips: project.clips.map((c) => (c.id === clipId && c.include !== include ? { ...c, include } : c)),
+    clips: project.clips.map((c) => (c.id === clipId ? { ...c, include } : c)),
   };
 }
 
@@ -40,4 +44,19 @@ export function cullStats(clips: Clip[]): CullStats {
     }
   }
   return stats;
+}
+
+export type KeepFilter = "all" | "kept" | "rejected";
+/** "all", "unknown" (clips with no device), or a `Device.id`. */
+export type DeviceFilter = string;
+export const ALL_DEVICES: DeviceFilter = "all";
+export const UNKNOWN_DEVICE: DeviceFilter = "unknown";
+
+/** Whether a clip is shown under the current keep and device filters. */
+export function clipPassesFilters(clip: Clip, keep: KeepFilter, device: DeviceFilter): boolean {
+  if (keep === "kept" && !clip.include) return false;
+  if (keep === "rejected" && clip.include) return false;
+  if (device === ALL_DEVICES) return true;
+  if (device === UNKNOWN_DEVICE) return clip.deviceNicknameId === null;
+  return clip.deviceNicknameId === device;
 }

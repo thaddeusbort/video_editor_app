@@ -1,7 +1,9 @@
 pub mod commands;
+mod devices;
 mod extensions;
 mod hashing;
 mod metadata;
+mod migrations;
 mod models;
 mod scanner;
 mod thumbnails;

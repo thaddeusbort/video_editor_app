@@ -8,9 +8,11 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
+use crate::devices;
 use crate::extensions;
 use crate::hashing;
 use crate::metadata;
+use crate::migrations;
 use crate::models::{
     Clip, ImportFileError, ImportOutcome, ImportPhase, ImportProgress, InOutRange, Project,
     SourceFile, IMPORT_PROGRESS_EVENT, SCHEMA_VERSION,
@@ -47,15 +49,10 @@ pub fn save_project(mut project: Project, path: String) -> Result<Project, Strin
 pub fn load_project(path: String) -> Result<Project, String> {
     let contents =
         std::fs::read_to_string(&path).map_err(|e| format!("failed to read '{path}': {e}"))?;
-    let project: Project = serde_json::from_str(&contents)
+    let value: serde_json::Value = serde_json::from_str(&contents)
         .map_err(|e| format!("failed to parse '{path}' as a project file: {e}"))?;
-    if project.schema_version != SCHEMA_VERSION {
-        return Err(format!(
-            "'{path}' has schema version {}, but this app supports version {}",
-            project.schema_version, SCHEMA_VERSION
-        ));
-    }
-    Ok(project)
+    // Older files are upgraded in memory; saving writes the current version.
+    migrations::upgrade_project(value).map_err(|e| format!("can't open '{path}': {e}"))
 }
 
 #[tauri::command]
@@ -197,13 +194,15 @@ pub async fn import_folder(app: AppHandle, folder_path: String) -> Result<Import
     }
 
     let now = chrono::Utc::now().to_rfc3339();
-    let project = Project {
+    let mut project = Project {
         schema_version: SCHEMA_VERSION,
         created_at: now.clone(),
         modified_at: now,
         source_files,
         clips,
+        devices: Vec::new(),
     };
+    devices::assign_devices(&mut project);
 
     Ok(ImportOutcome { project, errors })
 }
