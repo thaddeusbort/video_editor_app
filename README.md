@@ -117,6 +117,7 @@ npm run tauri dev
    | <kbd>Space</kbd> | Toggle keep/reject without moving |
    | <kbd>1</kbd>–<kbd>9</kbd> | Move the clip to that device (numbered in the Devices list), then next |
    | <kbd>0</kbd> | Mark the clip's device as unknown, then next |
+   | <kbd>T</kbd> | Edit the selected clip's date & time (Enter to set, Escape to cancel) |
    | <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd> | Save |
 
    The **All / Kept / Rejected** buttons and the **Device** menu filter the
@@ -127,15 +128,30 @@ npm run tauri dev
    ("Drone", "Sam's phone"). Two identical phones look the same in
    metadata, so to split them: **Add device**, then move clips to it with
    the menu on each clip, or filter to that phone's clips and press the new
-   device's number on each clip that belongs to it.
-4. **Save / Save as… / Open project….** Keep/reject decisions and devices
-   are stored in the project file. Project files from older versions of the
-   app open normally and are upgraded when you save. Importing, opening another project or closing the
-   window asks first if there are unsaved changes.
+   device's number on each clip that belongs to it. A clip's device can be
+   changed the same way if metadata got it wrong.
+4. **Fix dates.**
+   - *A whole device's clock was off* (a drone recording UTC, a camera
+     still on home time, a clock a few minutes out): enter a **clock
+     offset** for it in the Devices list, like `+13:00`, `-1:30` or
+     `+0:03:20`. Its clips move to the corrected times and days, marked
+     **±** on the card. The offset is stored, so it can be changed or
+     cleared later and applies to that device's clips in future imports.
+   - *One clip's date is wrong or missing*: select it and edit **Date &
+     time** in the bar at the bottom (or press <kbd>T</kbd>). Hand-set
+     times are marked **✎** and take priority over the device offset; **Use
+     recorded time** undoes it.
+5. **Save / Save as… / Open project….** Keep/reject decisions, devices and
+   date fixes are stored in the project file. Project files from older
+   versions of the app open normally and are upgraded when you save.
+   Importing, opening another project or closing the window asks first if
+   there are unsaved changes.
 
 Capture times are shown as the local time the camera recorded (a clip shot
 at 23:30 in New Zealand stays on that day), never converted to the
-timezone of the computer viewing the project.
+timezone of the computer viewing the project. The original metadata time
+is never modified; corrections are stored alongside it and the details bar
+shows both.
 
 ## Tests
 
@@ -192,8 +208,12 @@ PROJECT_JSON_PATH=/path/to/project.json cargo run --example roundtrip_smoke_test
   holds the rename/add/remove/reassign edits.
 - **Schema upgrades**: `src-tauri/src/migrations.rs` walks older project
   files forward one schema version at a time when they're opened (v1 → v2
-  builds devices). A schema bump means: bump `SCHEMA_VERSION` in both type
+  builds devices; v2 → v3 adds device clock offsets). A schema bump means: bump `SCHEMA_VERSION` in both type
   files and add one step there.
+- **Dates** (`src/lib/dates.ts`): a clip's effective time is its hand-set
+  time (`Clip.manualOverrides.capturedAt`), else its metadata time moved by
+  its device's `clockOffsetSeconds`. Sorting and day grouping use the
+  effective time.
 - **Saving**: `save_project` stamps `modifiedAt` and writes via a temp file
   plus rename, so an interrupted save can't leave a half-written project.
   `load_project` upgrades older files and refuses ones from a newer version.
@@ -225,8 +245,8 @@ before work starts. The data model already reserves fields for steps 2-3
       make/model, renamable, plus hand-added devices for telling identical
       phones apart; device filter and 0–9 shortcuts. Schema v2, with v1
       files upgraded on open
-- [ ] Manual date/device overrides, including "shift every clip from this
-      device by N hours" for cameras with a wrong clock
+- [x] Manual date fixes: per-device clock offset (schema v3) and per-clip
+      hand-set date & time. Device fixes are the device reassignment above
 - [x] Unsaved-changes tracking and a prompt before import, open or closing
       the window discards them
 

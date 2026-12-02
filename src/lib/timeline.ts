@@ -6,22 +6,27 @@
 // Converting would also be guesswork for times with no offset (common for
 // drones and older cameras), since we can't know which zone those were in.
 //
-// No runtime imports, so this module can run under `node --test` as-is.
-import type { Clip, Project, SourceFile } from "../types/project";
+// Imports use the ".ts" extension so this also runs under `node --test`.
+import type { Clip, Device, Project, SourceFile } from "../types/project";
+import {
+  effectiveCapturedAt,
+  parseCapturedAt,
+  type CapturedParts,
+  type DateOrigin,
+} from "./dates.ts";
 
-export interface CapturedParts {
-  /** YYYY-MM-DD as recorded. */
-  date: string;
-  /** HH:MM:SS as recorded. */
-  time: string;
-  /** "+13:00", "-07:00", "Z", or null when the camera stored no offset. */
-  offset: string | null;
-}
+export { parseCapturedAt };
+export type { CapturedParts };
 
 export interface TimelineItem {
   clip: Clip;
   source: SourceFile;
+  device: Device | null;
+  /** The time shown and sorted by (hand-set, or recorded + device offset). */
   captured: CapturedParts | null;
+  /** The time in the file's metadata, before any correction. */
+  recorded: CapturedParts | null;
+  origin: DateOrigin;
 }
 
 export interface TimelineDay {
@@ -32,28 +37,28 @@ export interface TimelineDay {
 
 export const UNKNOWN_DAY = "unknown";
 
-const CAPTURED_RE =
-  /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
-
-export function parseCapturedAt(iso: string | null): CapturedParts | null {
-  if (!iso) return null;
-  const m = CAPTURED_RE.exec(iso);
-  if (!m) return null;
-  return { date: m[1], time: m[2], offset: m[3] ?? null };
-}
-
 /**
- * Sorts every clip by recorded date/time (filename breaks ties) and groups
- * consecutive clips by recorded day. Clips without a capture time go last,
- * in one "unknown" group, sorted by filename.
+ * Sorts every clip by its effective date/time (filename breaks ties) and
+ * groups consecutive clips by day. Clips without a capture time go last, in
+ * one "unknown" group, sorted by filename.
  */
 export function buildTimeline(project: Project): TimelineDay[] {
   const sources = new Map(project.sourceFiles.map((s) => [s.id, s]));
+  const devices = new Map(project.devices.map((d) => [d.id, d]));
   const items: TimelineItem[] = [];
   for (const clip of project.clips) {
     const source = sources.get(clip.sourceFileId);
     if (!source) continue; // dangling clip; nothing to show
-    items.push({ clip, source, captured: parseCapturedAt(source.capturedAt) });
+    const device = (clip.deviceNicknameId && devices.get(clip.deviceNicknameId)) || null;
+    const effective = effectiveCapturedAt(clip, source, device);
+    items.push({
+      clip,
+      source,
+      device,
+      captured: parseCapturedAt(effective.iso),
+      recorded: parseCapturedAt(source.capturedAt),
+      origin: effective.origin,
+    });
   }
 
   items.sort((a, b) => {

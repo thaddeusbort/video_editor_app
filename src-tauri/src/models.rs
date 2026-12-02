@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 /// `migrations.rs`. `load_project` upgrades older files and rejects files
 /// written by a newer version instead of silently misreading them.
 ///
-/// History: 1 = initial; 2 = added `Project.devices`.
-pub const SCHEMA_VERSION: u32 = 2;
+/// History: 1 = initial; 2 = added `Project.devices`;
+/// 3 = added `Device.clock_offset_seconds`.
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +33,8 @@ pub struct InOutRange {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManualOverrides {
+    /// Capture time set by hand, as recorded-style wall-clock ISO 8601.
+    /// Takes precedence over metadata and over the device's clock offset.
     pub captured_at: Option<String>,
     pub make: Option<String>,
     pub model: Option<String>,
@@ -99,6 +102,12 @@ pub struct Device {
     /// are never matched automatically.
     pub make: Option<String>,
     pub model: Option<String>,
+    /// Correction for this device's clock, added to the metadata capture
+    /// time of each of its clips (e.g. +13h for a drone recording UTC in New
+    /// Zealand). Not applied to clips whose time was set by hand. Defaulted
+    /// only so older files can be read for migration.
+    #[serde(default)]
+    pub clock_offset_seconds: i64,
 }
 
 /// Diagnostic for a single file that failed (or partially failed) during an

@@ -32,6 +32,9 @@ pub fn upgrade_project(value: Value) -> Result<Project, String> {
     if project.schema_version == 1 {
         v1_to_v2(&mut project);
     }
+    if project.schema_version == 2 {
+        v2_to_v3(&mut project);
+    }
 
     debug_assert_eq!(project.schema_version, SCHEMA_VERSION);
     Ok(project)
@@ -42,6 +45,12 @@ pub fn upgrade_project(value: Value) -> Result<Project, String> {
 fn v1_to_v2(project: &mut Project) {
     assign_devices(project);
     project.schema_version = 2;
+}
+
+/// v3 added `Device.clock_offset_seconds`, which serde already defaulted to
+/// 0 (no correction) while parsing, so only the version changes.
+fn v2_to_v3(project: &mut Project) {
+    project.schema_version = 3;
 }
 
 #[cfg(test)]
@@ -79,14 +88,32 @@ mod tests {
     }
 
     #[test]
-    fn current_version_loads_unchanged() {
+    fn v2_file_keeps_devices_and_gets_zero_clock_offsets() {
         let mut v = v1_file();
         v["schemaVersion"] = json!(2);
         v["devices"] = json!([{ "id": "d", "nickname": "Drone", "make": "DJI", "model": "Mini 4 Pro" }]);
         v["clips"][0]["deviceNicknameId"] = json!("d");
         let p = upgrade_project(v).unwrap();
+        assert_eq!(p.schema_version, SCHEMA_VERSION);
         assert_eq!(p.devices.len(), 1);
         assert_eq!(p.devices[0].nickname, "Drone");
+        assert_eq!(p.devices[0].clock_offset_seconds, 0);
+    }
+
+    #[test]
+    fn current_version_loads_unchanged() {
+        let mut v = v1_file();
+        v["schemaVersion"] = json!(SCHEMA_VERSION);
+        v["devices"] = json!([{ "id": "d", "nickname": "Drone", "make": "DJI", "model": "Mini 4 Pro",
+                                "clockOffsetSeconds": 46800 }]);
+        v["clips"][0]["deviceNicknameId"] = json!("d");
+        v["clips"][0]["manualOverrides"] = json!({ "capturedAt": "2024-12-10T09:00:00", "make": null, "model": null });
+        let p = upgrade_project(v).unwrap();
+        assert_eq!(p.devices[0].clock_offset_seconds, 46800);
+        assert_eq!(
+            p.clips[0].manual_overrides.as_ref().unwrap().captured_at.as_deref(),
+            Some("2024-12-10T09:00:00")
+        );
     }
 
     #[test]

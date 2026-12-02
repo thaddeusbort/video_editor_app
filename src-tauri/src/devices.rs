@@ -54,6 +54,7 @@ pub fn assign_devices(project: &mut Project) {
                     nickname: default_nickname(make.as_deref(), model.as_deref()),
                     make: make.clone(),
                     model: model.clone(),
+                    clock_offset_seconds: 0,
                 };
                 let id = device.id.clone();
                 project.devices.push(device);
@@ -160,7 +161,13 @@ mod tests {
         assign_devices(&mut p);
         // User renames the auto device and moves clip 1 to a second, hand-made device.
         p.devices[0].nickname = "Sam's phone".into();
-        p.devices.push(Device { id: "alex".into(), nickname: "Alex's phone".into(), make: None, model: None });
+        p.devices.push(Device {
+            id: "alex".into(),
+            nickname: "Alex's phone".into(),
+            make: None,
+            model: None,
+            clock_offset_seconds: 0,
+        });
         p.clips[1].device_nickname_id = Some("alex".into());
 
         assign_devices(&mut p);

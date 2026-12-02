@@ -8,9 +8,10 @@
  * `SCHEMA_VERSION` in models.rs; `load_project` (Rust) upgrades older files
  * via migrations.rs, so the frontend only ever sees the current version.
  *
- * History: 1 = initial; 2 = added `Project.devices`.
+ * History: 1 = initial; 2 = added `Project.devices`;
+ * 3 = added `Device.clockOffsetSeconds`.
  */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export interface GpsCoord {
   lat: number;
@@ -23,6 +24,10 @@ export interface InOutRange {
 }
 
 export interface ManualOverrides {
+  /**
+   * Capture time set by hand (wall-clock ISO 8601, like `capturedAt`).
+   * Takes precedence over metadata and the device's clock offset.
+   */
   capturedAt: string | null;
   make: string | null;
   model: string | null;
@@ -79,6 +84,12 @@ export interface Device {
    */
   make: string | null;
   model: string | null;
+  /**
+   * Correction for this device's clock, added to the metadata capture time
+   * of each of its clips (e.g. +13h for a drone recording UTC in New
+   * Zealand). Not applied to clips whose time was set by hand.
+   */
+  clockOffsetSeconds: number;
 }
 
 /** Per-file diagnostic from an import run. Not persisted in the project file. */

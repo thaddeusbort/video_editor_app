@@ -20,7 +20,9 @@ function project(): Project {
     { name: "c.mov", capturedAt: null },
     { name: "d.avi", capturedAt: null },
   ]);
-  p.devices = [{ id: "iphone", nickname: "Apple iPhone 15", make: "Apple", model: "iPhone 15" }];
+  p.devices = [
+    { id: "iphone", nickname: "Apple iPhone 15", make: "Apple", model: "iPhone 15", clockOffsetSeconds: 0 },
+  ];
   p.clips = p.clips.map((c, i) => ({ ...c, deviceNicknameId: i < 3 ? "iphone" : null }));
   return p;
 }
@@ -39,7 +41,13 @@ test("splitting identical phones: add a device and move clips onto it", () => {
   const added = addDevice(p, "Alex's phone", "alex");
   p = added.project;
   assert.equal(added.deviceId, "alex");
-  assert.deepEqual(p.devices[1], { id: "alex", nickname: "Alex's phone", make: null, model: null });
+  assert.deepEqual(p.devices[1], {
+    id: "alex",
+    nickname: "Alex's phone",
+    make: null,
+    model: null,
+    clockOffsetSeconds: 0,
+  });
 
   p = assignClipDevice(p, "c1", "alex");
   p = assignClipDevice(p, "c3", "alex"); // the unknown clip too

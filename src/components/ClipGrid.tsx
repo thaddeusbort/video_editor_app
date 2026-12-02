@@ -30,11 +30,12 @@ export default function ClipGrid({
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
 
   // Keep the selected card on screen as the keyboard moves through clips.
+  // Also re-runs when the grid changes, since fixing a date can move a clip.
   useEffect(() => {
     if (selectedClipId) {
       cardRefs.current.get(selectedClipId)?.scrollIntoView({ block: "nearest" });
     }
-  }, [selectedClipId]);
+  }, [selectedClipId, days]);
 
   if (days.length === 0) return <p>No clips match this filter.</p>;
 
@@ -91,10 +92,16 @@ function ClipCard({
   onAssignDevice: (clipId: string, deviceId: string | null) => void;
   cardRef: (el: HTMLDivElement | null) => void;
 }) {
-  const { clip, source, captured } = item;
+  const { clip, source, captured, origin } = item;
+  const adjusted =
+    origin === "manual"
+      ? "Date and time set by hand"
+      : origin === "shifted"
+        ? `Moved by ${item.device?.nickname ?? "device"} clock offset`
+        : null;
   const detected = [source.make, source.model].filter(Boolean).join(" ") || "none";
-  const recorded = captured
-    ? `Recorded ${captured.date} ${captured.time}${captured.offset ? ` (UTC${captured.offset === "Z" ? "" : captured.offset})` : " (no timezone stored)"}`
+  const recorded = item.recorded
+    ? `Recorded ${item.recorded.date} ${item.recorded.time}${item.recorded.offset ? ` (UTC${item.recorded.offset === "Z" ? "" : item.recorded.offset})` : " (no timezone stored)"}`
     : "No capture time in metadata";
 
   return (
@@ -104,7 +111,7 @@ function ClipCard({
       aria-selected={selected}
       className={`clip-card${selected ? " selected" : ""}${clip.include ? "" : " rejected"}`}
       onClick={() => onSelect(clip.id)}
-      title={`${source.path}\n${recorded}\nDetected make/model: ${detected}`}
+      title={`${source.path}\n${recorded}${adjusted ? `\n${adjusted}` : ""}\nDetected make/model: ${detected}`}
     >
       <div className="clip-thumb">
         {source.thumbnailPath ? (
@@ -112,7 +119,10 @@ function ClipCard({
         ) : (
           <span className="clip-thumb-empty">No thumbnail</span>
         )}
-        <span className="clip-overlay top-left">{formatClockTime(captured)}</span>
+        <span className={`clip-overlay top-left${adjusted ? " adjusted" : ""}`}>
+          {formatClockTime(captured)}
+          {origin === "manual" ? " ✎" : origin === "shifted" ? " ±" : ""}
+        </span>
         {source.gps && <span className="clip-overlay top-right">GPS</span>}
         <span className="clip-overlay bottom-right">{formatDuration(source.durationSeconds)}</span>
         {!clip.include && <span className="clip-rejected-badge">Rejected</span>}

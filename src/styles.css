@@ -254,3 +254,67 @@ button.small {
   padding: 0.2em 0.4em;
   width: 14em;
 }
+
+.clip-overlay.adjusted {
+  background: var(--accent);
+}
+
+.devices th {
+  text-align: left;
+  font-weight: 400;
+  font-size: 0.8em;
+  color: var(--muted);
+  padding-right: 0.6rem;
+}
+.clock-offset {
+  font: inherit;
+  color: inherit;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 4px;
+  padding: 0.2em 0.4em;
+  width: 6em;
+}
+.clock-offset.invalid {
+  border-color: var(--reject);
+  outline: 1px solid var(--reject);
+}
+
+/* Selected clip's details, pinned to the bottom of the window. */
+.details-bar {
+  position: sticky;
+  bottom: 0;
+  margin: 1rem -1.5rem -1.5rem;
+  padding: 0.6rem 1.5rem;
+  background: var(--card-bg);
+  border-top: 1px solid var(--card-border);
+  box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.25rem;
+  align-items: center;
+  font-size: 0.9em;
+}
+.details-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  color: var(--muted);
+}
+.adjusted-note {
+  color: var(--accent);
+}
+.details-edit {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+.details-edit input {
+  font: inherit;
+  color: inherit;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 4px;
+  padding: 0.15em 0.3em;
+  color-scheme: light dark;
+}

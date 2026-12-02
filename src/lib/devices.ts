@@ -23,7 +23,7 @@ export function addDevice(
   nickname: string,
   id: string = crypto.randomUUID(),
 ): { project: Project; deviceId: string } {
-  const device: Device = { id, nickname, make: null, model: null };
+  const device: Device = { id, nickname, make: null, model: null, clockOffsetSeconds: 0 };
   return { project: { ...project, devices: [...project.devices, device] }, deviceId: id };
 }
 

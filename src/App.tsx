@@ -21,7 +21,9 @@ import {
   removeDevice,
   renameDevice,
 } from "./lib/devices";
+import { setClipCapturedAt, setDeviceClockOffset } from "./lib/dates";
 import ClipGrid from "./components/ClipGrid";
+import ClipDetailsBar, { detailsBarKey } from "./components/ClipDetailsBar";
 import DevicesPanel from "./components/DevicesPanel";
 import ImportProgressView from "./components/ImportProgressView";
 import {
@@ -63,6 +65,11 @@ export default function App() {
     [project],
   );
   const devices = project?.devices ?? [];
+  const selectedItem = useMemo(
+    () => timeline.flatMap((d) => d.items).find((i) => i.clip.id === selectedClipId) ?? null,
+    [timeline, selectedClipId],
+  );
+  const dateInputRef = useRef<HTMLInputElement>(null);
 
   // If the selected clip is no longer visible (new project, filter change),
   // fall back to the first visible clip.
@@ -226,6 +233,9 @@ export default function App() {
   const assignDevice = (clipId: string, deviceId: string | null, advance = false) =>
     editClip(clipId, (p) => assignClipDevice(p, clipId, deviceId), advance);
 
+  const setCapturedAt = (clipId: string, iso: string | null) =>
+    editClip(clipId, (p) => setClipCapturedAt(p, clipId, iso), false);
+
   function handleAddDevice(): string {
     const { project: next, deviceId } = addDevice(project!, "New device");
     setProject(next);
@@ -279,6 +289,10 @@ export default function App() {
         break;
       case "0":
         if (current) assignDevice(current, null, true);
+        break;
+      case "t":
+      case "T":
+        dateInputRef.current?.focus(); // edit the selected clip's date & time
         break;
       case "1":
       case "2":
@@ -380,7 +394,8 @@ export default function App() {
           <p className="shortcuts">
             <kbd>←</kbd> <kbd>→</kbd> move · <kbd>K</kbd> keep &amp; next · <kbd>X</kbd> reject
             &amp; next · <kbd>Space</kbd> toggle · <kbd>1</kbd>–<kbd>9</kbd> set device &amp; next
-            · <kbd>0</kbd> unknown device · <kbd>Ctrl</kbd>+<kbd>S</kbd> save
+            · <kbd>0</kbd> unknown device · <kbd>T</kbd> edit date &amp; time ·{" "}
+            <kbd>Ctrl</kbd>+<kbd>S</kbd> save
           </p>
 
           {importErrors.length > 0 && (
@@ -402,6 +417,9 @@ export default function App() {
             devices={devices}
             counts={deviceCounts}
             onRename={(id, nickname) => updateProject((p) => renameDevice(p, id, nickname))}
+            onSetClockOffset={(id, seconds) =>
+              updateProject((p) => setDeviceClockOffset(p, id, seconds))
+            }
             onAdd={handleAddDevice}
             onRemove={handleRemoveDevice}
           />
@@ -414,6 +432,15 @@ export default function App() {
             onToggleInclude={toggleInclude}
             onAssignDevice={(clipId, deviceId) => assignDevice(clipId, deviceId)}
           />
+
+          {selectedItem && (
+            <ClipDetailsBar
+              key={detailsBarKey(selectedItem)}
+              item={selectedItem}
+              onSetCapturedAt={setCapturedAt}
+              dateInputRef={dateInputRef}
+            />
+          )}
         </>
       )}
     </main>
