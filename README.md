@@ -1,11 +1,10 @@
 # Vacation Video Importer
 
 A Tauri v2 + React + TypeScript desktop app for culling and organizing
-vacation videos. Currently at **step 1 (import & metadata)**: given a
-folder, recursively find video files, extract metadata with ExifTool, grab
-a poster-frame thumbnail with FFmpeg, and save/open the result as a
-versioned project JSON. Culling, trimming and export come later - see
-[Roadmap](#roadmap).
+vacation videos. Import a folder (metadata via ExifTool, thumbnails via
+FFmpeg), cull the clips day by day with keyboard shortcuts, and save the
+result as a versioned project JSON. Step 2 (culling) is in progress;
+trimming and export come later - see [Roadmap](#roadmap).
 
 All filesystem access and process spawning happens in Rust (`src-tauri/src`).
 The React frontend (`src/`) only calls Tauri commands and renders results.
@@ -101,6 +100,40 @@ Then place the sidecar binaries as described above.
 npm run tauri dev
 ```
 
+## Using the app
+
+1. **Choose folder… → Import.** Every video under the folder is read; a
+   progress bar shows each stage. Problems with individual files are listed
+   under "problem(s) during import" and don't stop the rest.
+2. **Cull.** Clips are grouped by the day they were shot and sorted by
+   time. Click a clip to select it, or use the keyboard:
+
+   | Key | Action |
+   | --- | --- |
+   | <kbd>←</kbd> / <kbd>→</kbd> | Previous / next clip |
+   | <kbd>Home</kbd> / <kbd>End</kbd> | First / last clip |
+   | <kbd>K</kbd> | Keep, then move to the next clip |
+   | <kbd>X</kbd> | Reject, then move to the next clip |
+   | <kbd>Space</kbd> | Toggle keep/reject without moving |
+   | <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd> | Save |
+
+   The **All / Kept / Rejected** buttons filter the grid. The summary line
+   shows how many clips are kept and the running length of the kept clips.
+3. **Save / Save as… / Open project….** Keep/reject decisions are stored in
+   the project file. Importing, opening another project or closing the
+   window asks first if there are unsaved changes.
+
+Capture times are shown as the local time the camera recorded (a clip shot
+at 23:30 in New Zealand stays on that day), never converted to the
+timezone of the computer viewing the project.
+
+## Tests
+
+```sh
+npm test                                         # frontend logic (Node 22.6+ built-in runner, no extra deps)
+cargo test --manifest-path src-tauri/Cargo.toml  # Rust backend
+```
+
 ## Verifying the sidecar/import pipeline without the UI
 
 Two example binaries exercise the backend directly against a real Tauri
@@ -139,6 +172,11 @@ PROJECT_JSON_PATH=/path/to/project.json cargo run --example roundtrip_smoke_test
   (`ImportProgress` in both type files) as it moves through scanning,
   fingerprinting, metadata and thumbnails; the UI shows it as a step label
   and progress bar.
+- **Timeline & culling** (`src/lib/timeline.ts`, `src/lib/culling.ts`):
+  pure functions that sort clips by recorded wall-clock time, group them
+  into days, apply keep/reject edits and total the kept duration from each
+  clip's in/out ranges. The project lives in React state and is persisted
+  through `save_project`; no state-management library.
 - **Saving**: `save_project` stamps `modifiedAt` and writes via a temp file
   plus rename, so an interrupted save can't leave a half-written project.
   `load_project` rejects files whose `schemaVersion` it doesn't support.
@@ -161,8 +199,9 @@ before work starts. The data model already reserves fields for steps 2-3
 
 ### Step 2 - Culling & organizing
 
-- [ ] Clip grid sorted by capture time and grouped by day, replacing the table
-- [ ] Keep/reject (`include`) with keyboard shortcuts for fast culling
+- [x] Clip grid sorted by capture time and grouped by day, replacing the table
+- [x] Keep/reject (`include`) with keyboard shortcuts for fast culling;
+      All/Kept/Rejected filter and kept-duration total
 - [ ] Clip preview player. Needs the asset-protocol scope widened from the
       thumbnail cache to source video folders **(decide: scope approach)**
 - [ ] Device nicknames ("Drone", "Sam's phone"): a device list on `Project`
@@ -170,8 +209,8 @@ before work starts. The data model already reserves fields for steps 2-3
       with `load_project` migrating v1 files instead of rejecting them
 - [ ] Manual date/device overrides, including "shift every clip from this
       device by N hours" for cameras with a wrong clock
-- [ ] Unsaved-changes tracking and a prompt before an import/open replaces
-      the current project
+- [x] Unsaved-changes tracking and a prompt before import, open or closing
+      the window discards them
 
 ### Step 3 - Trimming
 
@@ -188,8 +227,6 @@ before work starts. The data model already reserves fields for steps 2-3
 
 ### Cross-cutting / known issues
 
-- Capture times are shown converted to the viewer's timezone; they should
-  show the local time as recorded on the trip.
 - Add a folder to an existing project, or re-import, matching files by hash
   so culling decisions survive and moved files are found again.
 - Thumbnails live in a per-machine cache, so a project opened on another

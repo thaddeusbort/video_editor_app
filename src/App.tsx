@@ -1,43 +1,92 @@
-import { useMemo, useState } from "react";
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { importFolder, loadProject, saveProject } from "./lib/api";
-import { formatCapturedAt, formatDuration } from "./lib/format";
+import { formatDuration } from "./lib/format";
+import { buildTimeline, type TimelineDay } from "./lib/timeline";
+import { cullStats, setClipInclude } from "./lib/culling";
+import ClipGrid from "./components/ClipGrid";
+import ImportProgressView from "./components/ImportProgressView";
 import {
   IMPORT_PROGRESS_EVENT,
   type ImportFileError,
-  type ImportPhase,
   type ImportProgress,
   type Project,
 } from "./types/project";
 
 const PROJECT_FILTERS = [{ name: "Video project", extensions: ["json"] }];
 
-const PHASE_LABELS: Record<ImportPhase, string> = {
-  scanning: "Scanning folder",
-  hashing: "Fingerprinting files",
-  metadata: "Reading metadata",
-  thumbnails: "Extracting thumbnails",
-};
-const PHASE_ORDER: ImportPhase[] = ["scanning", "hashing", "metadata", "thumbnails"];
-
 type Busy = "importing" | "saving" | "loading" | null;
+type Filter = "all" | "kept" | "rejected";
 
 export default function App() {
   const [folderPath, setFolderPath] = useState<string | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [importErrors, setImportErrors] = useState<ImportFileError[]>([]);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
 
-  const sourceFiles = project?.sourceFiles ?? [];
-  const totalDuration = useMemo(
-    () => sourceFiles.reduce((sum, f) => sum + (f.durationSeconds ?? 0), 0),
-    [sourceFiles],
+  const timeline = useMemo(() => (project ? buildTimeline(project) : []), [project]);
+  const visibleDays = useMemo(() => applyFilter(timeline, filter), [timeline, filter]);
+  const visibleOrder = useMemo(
+    () => visibleDays.flatMap((d) => d.items.map((i) => i.clip.id)),
+    [visibleDays],
   );
+  const stats = useMemo(() => cullStats(project?.clips ?? []), [project]);
+
+  // If the selected clip is no longer visible (new project, filter change),
+  // fall back to the first visible clip.
+  useEffect(() => {
+    if (!selectedClipId || !visibleOrder.includes(selectedClipId)) {
+      setSelectedClipId(visibleOrder[0] ?? null);
+    }
+  }, [visibleOrder, selectedClipId]);
+
+  // ---- Unsaved changes ----------------------------------------------------
+
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
+  async function confirmDiscard(action: string): Promise<boolean> {
+    if (!dirtyRef.current) return true;
+    return ask(`This project has unsaved changes. ${action} anyway and lose them?`, {
+      title: "Unsaved changes",
+      kind: "warning",
+      okLabel: `${action} without saving`,
+      cancelLabel: "Cancel",
+    });
+  }
+
+  useEffect(() => {
+    // Registering this makes closing the window wait for us, so it must
+    // always resolve. The `cancelled` flag stops a duplicate listener when
+    // React mounts the effect twice in development.
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    getCurrentWindow()
+      .onCloseRequested(async (event) => {
+        if (!(await confirmDiscard("Close"))) event.preventDefault();
+      })
+      .then((fn) => (cancelled ? fn() : (unlisten = fn)));
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // ---- Project file actions ---------------------------------------------
+
+  function showProject(next: Project) {
+    setProject(next);
+    setFilter("all");
+    setSelectedClipId(null); // the effect above selects the first clip
+  }
 
   async function handlePickFolder() {
     const selected = await open({ directory: true, multiple: false });
@@ -46,7 +95,7 @@ export default function App() {
   }
 
   async function handleImport() {
-    if (!folderPath) return;
+    if (!folderPath || !(await confirmDiscard("Import"))) return;
     setBusy("importing");
     setFailure(null);
     setProgress(null);
@@ -56,9 +105,10 @@ export default function App() {
     );
     try {
       const outcome = await importFolder(folderPath);
-      setProject(outcome.project);
+      showProject(outcome.project);
       setImportErrors(outcome.errors);
       setProjectPath(null); // a fresh import hasn't been saved anywhere yet
+      setDirty(true);
     } catch (err) {
       setFailure(`Import failed: ${err}`);
     } finally {
@@ -80,6 +130,7 @@ export default function App() {
     try {
       setProject(await saveProject(project, path));
       setProjectPath(path);
+      setDirty(false);
     } catch (err) {
       setFailure(`Save failed: ${err}`);
     } finally {
@@ -88,14 +139,16 @@ export default function App() {
   }
 
   async function handleOpen() {
+    if (!(await confirmDiscard("Open another project"))) return;
     const selected = await open({ multiple: false, directory: false, filters: PROJECT_FILTERS });
     if (typeof selected !== "string") return; // cancelled
     setBusy("loading");
     setFailure(null);
     try {
-      setProject(await loadProject(selected));
+      showProject(await loadProject(selected));
       setProjectPath(selected);
       setImportErrors([]); // import errors belong to an import run, not the file
+      setDirty(false);
     } catch (err) {
       setFailure(`Open failed: ${err}`);
     } finally {
@@ -103,11 +156,94 @@ export default function App() {
     }
   }
 
+  // ---- Culling ------------------------------------------------------------
+
+  /**
+   * Sets a clip's keep/reject state. With `advance`, selection moves to the
+   * next clip (fast culling). If the change hides the clip under the current
+   * filter, selection moves to a neighbour so it never lands on nothing.
+   */
+  function setInclude(clipId: string, include: boolean, advance: boolean) {
+    if (!project) return;
+    const clip = project.clips.find((c) => c.id === clipId);
+    if (!clip) return;
+    const changed = clip.include !== include;
+    const i = visibleOrder.indexOf(clipId);
+    const leavesView = changed && filter !== "all";
+    if (changed) {
+      setProject(setClipInclude(project, clipId, include));
+      setDirty(true);
+    }
+    if (advance || leavesView) {
+      const next = visibleOrder[i + 1] ?? (leavesView ? visibleOrder[i - 1] ?? null : clipId);
+      setSelectedClipId(next);
+    }
+  }
+
+  function toggleInclude(clipId: string) {
+    const clip = project?.clips.find((c) => c.id === clipId);
+    if (clip) setInclude(clipId, !clip.include, false);
+  }
+
+  // The listener is registered once and always calls the latest handler, so
+  // it never sees stale state.
+  const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyHandler.current = (e: KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest("input, textarea, select")) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      if (project && !busy) handleSave(false);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || !project || busy || visibleOrder.length === 0) return;
+
+    const last = visibleOrder.length - 1;
+    const i = selectedClipId ? visibleOrder.indexOf(selectedClipId) : -1;
+    const current = i >= 0 ? visibleOrder[i] : null;
+    switch (e.key) {
+      case "ArrowRight":
+        setSelectedClipId(visibleOrder[Math.min(i + 1, last)]);
+        break;
+      case "ArrowLeft":
+        setSelectedClipId(visibleOrder[Math.max(i - 1, 0)]);
+        break;
+      case "Home":
+        setSelectedClipId(visibleOrder[0]);
+        break;
+      case "End":
+        setSelectedClipId(visibleOrder[last]);
+        break;
+      case "k":
+      case "K":
+        if (current) setInclude(current, true, true);
+        break;
+      case "x":
+      case "X":
+        if (current) setInclude(current, false, true);
+        break;
+      case " ":
+        if (current) toggleInclude(current);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault(); // e.g. stop Space scrolling the page or pressing a focused button
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keyHandler.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // ---- Render -------------------------------------------------------------
+
+  const rejected = stats.total - stats.kept;
+
   return (
     <main style={{ padding: "1.5rem", fontFamily: "sans-serif" }}>
       <h1>Vacation Video Importer</h1>
 
-      <div style={rowStyle}>
+      <div className="toolbar">
         <button onClick={handleOpen} disabled={busy !== null}>
           Open project…
         </button>
@@ -117,10 +253,13 @@ export default function App() {
         <button onClick={() => handleSave(true)} disabled={!project || busy !== null}>
           Save as…
         </button>
-        <span>{projectPath ?? (project ? "Not saved yet" : "No project")}</span>
+        <span>
+          {projectPath ?? (project ? "Not saved yet" : "No project")}
+          {project && dirty && <strong> · Unsaved changes</strong>}
+        </span>
       </div>
 
-      <div style={rowStyle}>
+      <div className="toolbar">
         <button onClick={handlePickFolder} disabled={busy !== null}>
           Choose folder…
         </button>
@@ -136,9 +275,27 @@ export default function App() {
 
       {project && (
         <>
-          <p>
-            <strong>{sourceFiles.length}</strong> file(s), total duration{" "}
-            <strong>{formatDuration(totalDuration)}</strong>
+          <div className="summary">
+            <span>
+              <strong>{stats.kept}</strong> of {stats.total} clips kept ·{" "}
+              <strong>{formatDuration(stats.keptSeconds)}</strong> of{" "}
+              {formatDuration(stats.totalSeconds)}
+            </span>
+            <span className="filter toolbar" style={{ margin: 0 }}>
+              <FilterButton value="all" current={filter} onPick={setFilter}>
+                All ({stats.total})
+              </FilterButton>
+              <FilterButton value="kept" current={filter} onPick={setFilter}>
+                Kept ({stats.kept})
+              </FilterButton>
+              <FilterButton value="rejected" current={filter} onPick={setFilter}>
+                Rejected ({rejected})
+              </FilterButton>
+            </span>
+          </div>
+          <p className="shortcuts">
+            <kbd>←</kbd> <kbd>→</kbd> move · <kbd>K</kbd> keep &amp; next · <kbd>X</kbd> reject
+            &amp; next · <kbd>Space</kbd> toggle · <kbd>Ctrl</kbd>+<kbd>S</kbd> save
           </p>
 
           {importErrors.length > 0 && (
@@ -156,74 +313,40 @@ export default function App() {
             </details>
           )}
 
-          <table style={{ borderCollapse: "collapse", width: "100%" }}>
-            <thead>
-              <tr>
-                <th style={cellStyle}>Thumbnail</th>
-                <th style={cellStyle}>Filename</th>
-                <th style={cellStyle}>Captured</th>
-                <th style={cellStyle}>Device</th>
-                <th style={cellStyle}>Duration</th>
-                <th style={cellStyle}>GPS</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sourceFiles.map((f) => (
-                <tr key={f.id}>
-                  <td style={cellStyle}>
-                    {f.thumbnailPath ? (
-                      <img src={convertFileSrc(f.thumbnailPath)} alt="" width={120} />
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td style={cellStyle}>{f.filename}</td>
-                  <td style={cellStyle}>{formatCapturedAt(f.capturedAt)}</td>
-                  <td style={cellStyle}>
-                    {[f.make, f.model].filter(Boolean).join(" ") || "—"}
-                  </td>
-                  <td style={cellStyle}>{formatDuration(f.durationSeconds)}</td>
-                  <td style={cellStyle}>{f.gps ? "✓" : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ClipGrid
+            days={visibleDays}
+            selectedClipId={selectedClipId}
+            onSelect={setSelectedClipId}
+            onToggleInclude={toggleInclude}
+          />
         </>
       )}
     </main>
   );
 }
 
-function ImportProgressView({ progress }: { progress: ImportProgress | null }) {
-  const phase = progress?.phase ?? "scanning";
-  const step = PHASE_ORDER.indexOf(phase) + 1;
-  // No total yet (scanning) -> omit `value` so the bar shows as indeterminate.
-  const known = progress !== null && progress.total > 0;
-  return (
-    <div style={{ margin: "1rem 0" }}>
-      <div>
-        Step {step} of {PHASE_ORDER.length}: {PHASE_LABELS[phase]}
-        {known && ` (${progress.current} of ${progress.total})`}…
-      </div>
-      {known ? (
-        <progress value={progress.current} max={progress.total} style={{ width: "100%" }} />
-      ) : (
-        <progress style={{ width: "100%" }} />
-      )}
-    </div>
-  );
+function applyFilter(days: TimelineDay[], filter: Filter): TimelineDay[] {
+  if (filter === "all") return days;
+  const wantInclude = filter === "kept";
+  return days
+    .map((d) => ({ ...d, items: d.items.filter((i) => i.clip.include === wantInclude) }))
+    .filter((d) => d.items.length > 0);
 }
 
-const rowStyle: React.CSSProperties = {
-  display: "flex",
-  gap: "0.5rem",
-  alignItems: "center",
-  marginBottom: "0.5rem",
-};
-
-const cellStyle: React.CSSProperties = {
-  border: "1px solid #ccc",
-  padding: "0.4rem",
-  textAlign: "left",
-  verticalAlign: "middle",
-};
+function FilterButton({
+  value,
+  current,
+  onPick,
+  children,
+}: {
+  value: Filter;
+  current: Filter;
+  onPick: (f: Filter) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button aria-pressed={value === current} onClick={() => onPick(value)}>
+      {children}
+    </button>
+  );
+}

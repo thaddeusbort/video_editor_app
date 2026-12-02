@@ -54,3 +54,155 @@ button:disabled {
     background-color: #0f0f0f69;
   }
 }
+
+/* ---- Culling view ---- */
+:root {
+  --accent: #396cd8;
+  --card-bg: #ffffff;
+  --card-border: #d8d8d8;
+  --muted: #666;
+  --reject: #c0392b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent: #6d9bff;
+    --card-bg: #3a3a3a;
+    --card-border: #555;
+    --muted: #aaa;
+    --reject: #ff7b6b;
+  }
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  margin: 1rem 0 0.5rem;
+}
+.filter button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.shortcuts {
+  color: var(--muted);
+  font-size: 0.85em;
+}
+kbd {
+  border: 1px solid var(--card-border);
+  border-radius: 3px;
+  padding: 0 0.3em;
+  font-family: inherit;
+}
+
+.day-heading {
+  font-size: 1.05rem;
+  margin: 1.25rem 0 0.5rem;
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+}
+.day-meta {
+  font-weight: 400;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+
+.clip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0.75rem;
+}
+
+.clip-card {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: pointer;
+  outline: 3px solid transparent;
+  outline-offset: -1px;
+}
+.clip-card.selected {
+  outline-color: var(--accent);
+}
+/* Dim the content but not the Keep button, which must still look usable. */
+.clip-card.rejected .clip-thumb img,
+.clip-card.rejected .clip-filename,
+.clip-card.rejected .clip-detail {
+  opacity: 0.4;
+}
+
+.clip-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.clip-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.clip-thumb-empty {
+  color: #999;
+  font-size: 0.8em;
+}
+.clip-overlay {
+  position: absolute;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 0.75em;
+  padding: 0 0.35em;
+  border-radius: 3px;
+}
+.clip-overlay.top-left {
+  top: 4px;
+  left: 4px;
+}
+.clip-overlay.bottom-right {
+  bottom: 4px;
+  right: 4px;
+}
+.clip-rejected-badge {
+  position: absolute;
+  background: var(--reject);
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.8em;
+  padding: 0.1em 0.6em;
+  border-radius: 3px;
+}
+
+.clip-info {
+  padding: 0.4rem 0.5rem 0.5rem;
+  font-size: 0.85em;
+  line-height: 1.35;
+}
+.clip-filename {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clip-detail {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clip-toggle {
+  margin-top: 0.35rem;
+  padding: 0.2em 0.7em;
+  font-size: 0.9em;
+}
