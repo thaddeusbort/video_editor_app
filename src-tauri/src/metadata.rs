@@ -11,7 +11,7 @@ use serde_json::Value;
 use tauri::AppHandle;
 use tauri_plugin_shell::ShellExt;
 
-use crate::models::GpsCoord;
+use crate::models::{GpsCoord, Project};
 
 /// Number of files per `exiftool` invocation. ExifTool is called in batch
 /// mode (one process for many files) because spawning it per-file is slow -
@@ -36,8 +36,31 @@ mod tags {
         "CreateDate",
         "DateTimeOriginal",
     ];
-    pub const MAKE: &[&str] = &["QuickTime:Make", "EXIF:Make", "Make"];
-    pub const MODEL: &[&str] = &["QuickTime:Model", "EXIF:Model", "Model"];
+    // QuickTime:Make/Model cover Apple (Keys) and older DJI drones (the
+    // non-standard ©mdl atom). Android phones write com.android.* keys,
+    // which ExifTool names AndroidManufacturer/AndroidModel. Some action
+    // and 360 cameras use XMP tiff:Make/Model. (All verified against real
+    // `exiftool -json -n -G0` output.)
+    pub const MAKE: &[&str] = &[
+        "QuickTime:Make",
+        "QuickTime:AndroidManufacturer",
+        "EXIF:Make",
+        "XMP:Make",
+        "Make",
+    ];
+    pub const MODEL: &[&str] = &[
+        "QuickTime:Model",
+        "QuickTime:AndroidModel",
+        "EXIF:Model",
+        "XMP:Model",
+        "Model",
+    ];
+    /// Last resort when no make/model tag exists at all: current DJI drones
+    /// and cameras write no Make/Model, but reportedly name the product in
+    /// the Encoder tag. Only used when it starts with "DJI", so ordinary
+    /// encoder strings (e.g. ffmpeg's "Lavf60.16.100") are never mistaken
+    /// for a device. See `dji_encoder_device`.
+    pub const ENCODER: &[&str] = &["QuickTime:Encoder"];
     pub const GPS_LAT: &[&str] = &["Composite:GPSLatitude", "GPSLatitude"];
     pub const GPS_LON: &[&str] = &["Composite:GPSLongitude", "GPSLongitude"];
     pub const DURATION: &[&str] = &[
@@ -202,13 +225,17 @@ impl Drop for TempArgFile {
 /// `SourceFile`. Missing tags simply yield `None` - a file with no metadata
 /// at all still imports successfully, just with null fields.
 pub fn extract_fields(raw: &Value) -> ExtractedFields {
+    let make_model = match (find_string(raw, tags::MAKE), find_string(raw, tags::MODEL)) {
+        (None, None) => dji_encoder_device(raw),
+        found => found,
+    };
     let lat = find_f64(raw, tags::GPS_LAT);
     let lon = find_f64(raw, tags::GPS_LON);
 
     ExtractedFields {
         duration_seconds: find_duration_seconds(raw),
-        make: find_string(raw, tags::MAKE),
-        model: find_string(raw, tags::MODEL),
+        make: make_model.0,
+        model: make_model.1,
         captured_at: find_string(raw, tags::CAPTURED_AT)
             .and_then(|raw_date| exiftool_date_to_iso8601(&raw_date)),
         gps: match (lat, lon) {
@@ -219,6 +246,43 @@ pub fn extract_fields(raw: &Value) -> ExtractedFields {
         height: find_f64(raw, tags::HEIGHT).map(|v| v as u32),
         fps: find_f64(raw, tags::FPS),
     }
+}
+
+/// ("DJI", "Mini4 Pro") from an Encoder value like "DJI Mini4 Pro" or
+/// "DJIMini4Pro"; (None, None) unless the value starts with "DJI".
+fn dji_encoder_device(raw: &Value) -> (Option<String>, Option<String>) {
+    let Some(encoder) = find_string(raw, tags::ENCODER) else {
+        return (None, None);
+    };
+    let encoder = encoder.trim();
+    // `get` rather than indexing: byte 3 may fall inside a multi-byte char.
+    match encoder.get(..3) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("DJI") => {}
+        _ => return (None, None),
+    }
+    let model = encoder[3..].trim_start_matches([' ', '_', '-', '.']).trim();
+    let model = (!model.is_empty()).then(|| model.to_string());
+    (Some("DJI".to_string()), model)
+}
+
+/// Re-reads make/model from the stored raw metadata for source files that
+/// have neither, so improvements to the tag mapping above also reach
+/// projects imported before them, without a re-import (which would lose
+/// culling work). Returns the ids of the source files that gained one.
+pub fn refresh_device_fields(project: &mut Project) -> Vec<String> {
+    let mut refreshed = Vec::new();
+    for source in &mut project.source_files {
+        if source.make.is_some() || source.model.is_some() {
+            continue;
+        }
+        let fields = extract_fields(&source.raw_metadata);
+        if fields.make.is_some() || fields.model.is_some() {
+            source.make = fields.make;
+            source.model = fields.model;
+            refreshed.push(source.id.clone());
+        }
+    }
+    refreshed
 }
 
 fn find_duration_seconds(raw: &Value) -> Option<f64> {
@@ -377,6 +441,34 @@ mod tests {
         let fields = extract_fields(&raw);
         assert_eq!(fields.make.as_deref(), Some("Apple"));
         assert_eq!(fields.model.as_deref(), Some("iPhone 13 Pro"));
+    }
+
+    #[test]
+    fn android_and_xmp_make_model_are_read() {
+        // Tag names as real `exiftool -json -n -G0` reports them.
+        let android = extract_fields(&json!({
+            "QuickTime:AndroidManufacturer": "Google",
+            "QuickTime:AndroidModel": "Pixel 8",
+        }));
+        assert_eq!((android.make.as_deref(), android.model.as_deref()), (Some("Google"), Some("Pixel 8")));
+        let xmp = extract_fields(&json!({ "XMP:Make": "Insta360", "XMP:Model": "X3" }));
+        assert_eq!((xmp.make.as_deref(), xmp.model.as_deref()), (Some("Insta360"), Some("X3")));
+    }
+
+    #[test]
+    fn dji_encoder_is_a_last_resort_device_name() {
+        let f = |enc: &str| {
+            let x = extract_fields(&json!({ "QuickTime:Encoder": enc }));
+            (x.make, x.model)
+        };
+        assert_eq!(f("DJI Mini4 Pro"), (Some("DJI".into()), Some("Mini4 Pro".into())));
+        assert_eq!(f("DJIMini4Pro"), (Some("DJI".into()), Some("Mini4Pro".into())));
+        assert_eq!(f("dji"), (Some("DJI".into()), None));
+        assert_eq!(f("Lavf60.16.100"), (None, None), "ordinary encoders are not devices");
+        assert_eq!(f("Ünicode"), (None, None), "multi-byte start must not panic");
+        // A real Make/Model always wins over the encoder.
+        let x = extract_fields(&json!({ "QuickTime:Model": "FC3582", "QuickTime:Encoder": "DJI X" }));
+        assert_eq!((x.make, x.model.as_deref()), (None, Some("FC3582")));
     }
 
     #[test]

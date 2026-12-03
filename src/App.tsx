@@ -2,8 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { importFolder, loadProject, saveProject } from "./lib/api";
-import { formatDuration } from "./lib/format";
+import { getVersion } from "@tauri-apps/api/app";
+import {
+  addRecentProject,
+  clearRecentProjects,
+  getRecentProjects,
+  importFolder,
+  loadProject,
+  removeRecentProject,
+  saveProject,
+} from "./lib/api";
 import { buildTimeline, type TimelineDay } from "./lib/timeline";
 import {
   ALL_DEVICES,
@@ -22,26 +30,54 @@ import {
   renameDevice,
 } from "./lib/devices";
 import { setClipCapturedAt, setDeviceClockOffset } from "./lib/dates";
-import ClipGrid from "./components/ClipGrid";
+import {
+  createActionDeduper,
+  MENU_EVENT,
+  modKeyLabel,
+  shortcutAction,
+  type MenuAction,
+} from "./lib/menu";
+import ClipGrid, { deviceOptionLabel } from "./components/ClipGrid";
 import ClipDetailsBar, { detailsBarKey } from "./components/ClipDetailsBar";
 import DevicesPanel from "./components/DevicesPanel";
-import ImportProgressView from "./components/ImportProgressView";
+import MetadataModal from "./components/MetadataModal";
+import Modal, { isModalOpen } from "./components/Modal";
+import ShortcutsModal from "./components/ShortcutsModal";
+import StatusBar from "./components/StatusBar";
+import WelcomeView, { baseName } from "./components/WelcomeView";
 import {
   IMPORT_PROGRESS_EVENT,
+  SCHEMA_VERSION,
   type ImportFileError,
   type ImportProgress,
   type Project,
 } from "./types/project";
 
+const APP_NAME = "Vacation Video Importer";
 const PROJECT_FILTERS = [{ name: "Video project", extensions: ["json"] }];
+const MOD = modKeyLabel(navigator.platform);
 
 type Busy = "importing" | "saving" | "loading" | null;
+type ModalName = "shortcuts" | "about" | "devices" | "problems" | "metadata" | null;
+
+function emptyProject(): Project {
+  const now = new Date().toISOString();
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    createdAt: now,
+    modifiedAt: now,
+    sourceFiles: [],
+    clips: [],
+    devices: [],
+  };
+}
 
 export default function App() {
-  const [folderPath, setFolderPath] = useState<string | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [lastFolder, setLastFolder] = useState<string | null>(null);
   const [importErrors, setImportErrors] = useState<ImportFileError[]>([]);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
@@ -49,6 +85,8 @@ export default function App() {
   const [filter, setFilter] = useState<KeepFilter>("all");
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>(ALL_DEVICES);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [modal, setModal] = useState<ModalName>(null);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
 
   const timeline = useMemo(() => (project ? buildTimeline(project) : []), [project]);
   const visibleDays = useMemo(
@@ -70,6 +108,7 @@ export default function App() {
     [timeline, selectedClipId],
   );
   const dateInputRef = useRef<HTMLInputElement>(null);
+  const projectName = project ? (projectPath ? baseName(projectPath) : "Untitled") : null;
 
   // If the selected clip is no longer visible (new project, filter change),
   // fall back to the first visible clip.
@@ -78,6 +117,29 @@ export default function App() {
       setSelectedClipId(visibleOrder[0] ?? null);
     }
   }, [visibleOrder, selectedClipId]);
+
+  useEffect(() => {
+    getRecentProjects().then(setRecent).catch(() => {}); // a missing list is fine
+  }, []);
+
+  // Window title, desktop-style: "● trip.json — Vacation Video Importer".
+  useEffect(() => {
+    const title = projectName ? `${dirty ? "● " : ""}${projectName} — ${APP_NAME}` : APP_NAME;
+    document.title = title;
+    getCurrentWindow().setTitle(title).catch(() => {});
+  }, [projectName, dirty]);
+
+  // No browser right-click menu (Reload, Inspect, ...) in a desktop app.
+  // Text fields keep theirs, for cut/copy/paste.
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest("input, textarea, [contenteditable]")) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener("contextmenu", onContextMenu);
+    return () => document.removeEventListener("contextmenu", onContextMenu);
+  }, []);
 
   // ---- Unsaved changes ----------------------------------------------------
 
@@ -111,7 +173,7 @@ export default function App() {
     };
   }, []);
 
-  // ---- Project file actions ---------------------------------------------
+  // ---- File actions ---------------------------------------------------------
 
   function showProject(next: Project) {
     setProject(next);
@@ -120,14 +182,23 @@ export default function App() {
     setSelectedClipId(null); // the effect above selects the first clip
   }
 
-  async function handlePickFolder() {
-    const selected = await open({ directory: true, multiple: false });
-    if (typeof selected !== "string") return; // cancelled
-    setFolderPath(selected);
+  function rememberRecent(path: string) {
+    addRecentProject(path).then(setRecent).catch(() => {});
+  }
+
+  async function handleNew() {
+    if (!(await confirmDiscard("Start a new project"))) return;
+    showProject(emptyProject());
+    setProjectPath(null);
+    setImportErrors([]);
+    setDirty(false); // nothing worth saving yet
   }
 
   async function handleImport() {
-    if (!folderPath || !(await confirmDiscard("Import"))) return;
+    if (!(await confirmDiscard("Import"))) return;
+    const folder = await open({ directory: true, multiple: false, defaultPath: lastFolder ?? undefined });
+    if (typeof folder !== "string") return; // cancelled
+    setLastFolder(folder);
     setBusy("importing");
     setFailure(null);
     setProgress(null);
@@ -136,7 +207,7 @@ export default function App() {
       setProgress(e.payload),
     );
     try {
-      const outcome = await importFolder(folderPath);
+      const outcome = await importFolder(folder);
       showProject(outcome.project);
       setImportErrors(outcome.errors);
       setProjectPath(null); // a fresh import hasn't been saved anywhere yet
@@ -154,7 +225,7 @@ export default function App() {
     if (!project) return;
     let path = projectPath;
     if (saveAs || !path) {
-      path = await save({ filters: PROJECT_FILTERS, defaultPath: "project.json" });
+      path = await save({ filters: PROJECT_FILTERS, defaultPath: projectPath ?? "project.json" });
       if (!path) return; // cancelled
     }
     setBusy("saving");
@@ -163,8 +234,36 @@ export default function App() {
       setProject(await saveProject(project, path));
       setProjectPath(path);
       setDirty(false);
+      rememberRecent(path);
     } catch (err) {
       setFailure(`Save failed: ${err}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function openProjectAt(path: string, fromRecent: boolean) {
+    setBusy("loading");
+    setFailure(null);
+    try {
+      showProject(await loadProject(path));
+      setProjectPath(path);
+      setImportErrors([]); // import errors belong to an import run, not the file
+      setDirty(false);
+      rememberRecent(path);
+    } catch (err) {
+      setFailure(`Couldn't open ${path}: ${err}`);
+      if (
+        fromRecent &&
+        (await ask(`Couldn't open ${baseName(path)}. Remove it from Open Recent?`, {
+          title: "Open Recent",
+          kind: "warning",
+          okLabel: "Remove",
+          cancelLabel: "Keep",
+        }))
+      ) {
+        setRecent(await removeRecentProject(path));
+      }
     } finally {
       setBusy(null);
     }
@@ -173,20 +272,58 @@ export default function App() {
   async function handleOpen() {
     if (!(await confirmDiscard("Open another project"))) return;
     const selected = await open({ multiple: false, directory: false, filters: PROJECT_FILTERS });
-    if (typeof selected !== "string") return; // cancelled
-    setBusy("loading");
-    setFailure(null);
-    try {
-      showProject(await loadProject(selected));
-      setProjectPath(selected);
-      setImportErrors([]); // import errors belong to an import run, not the file
-      setDirty(false);
-    } catch (err) {
-      setFailure(`Open failed: ${err}`);
-    } finally {
-      setBusy(null);
-    }
+    if (typeof selected === "string") await openProjectAt(selected, false);
   }
+
+  async function handleOpenRecent(path: string) {
+    if (!(await confirmDiscard("Open another project"))) return;
+    await openProjectAt(path, true);
+  }
+
+  async function handleExit() {
+    if (await confirmDiscard("Exit")) await getCurrentWindow().destroy();
+  }
+
+  async function openAbout() {
+    setModal("about");
+    if (!appVersion) setAppVersion(await getVersion().catch(() => "unknown"));
+  }
+
+  // ---- Menu & app shortcuts -----------------------------------------------
+
+  const shouldRun = useRef(createActionDeduper()).current;
+  const actionHandler = useRef<(a: MenuAction) => void>(() => {});
+  actionHandler.current = (a: MenuAction) => {
+    if (!shouldRun(a)) return; // same action via both menu accelerator and keydown
+    const fileAction = a.action !== "shortcuts" && a.action !== "about" && a.action !== "exit";
+    if (fileAction && busy) return;
+    switch (a.action) {
+      case "new":
+        return void handleNew();
+      case "open":
+        return void handleOpen();
+      case "openRecent":
+        return void (a.path && handleOpenRecent(a.path));
+      case "clearRecent":
+        return void clearRecentProjects().then(setRecent).catch(() => {});
+      case "save":
+        return void handleSave(false);
+      case "saveAs":
+        return void handleSave(true);
+      case "import":
+        return void handleImport();
+      case "exit":
+        return void handleExit();
+      case "shortcuts":
+        return setModal((m) => (m === "shortcuts" ? null : "shortcuts"));
+      case "about":
+        return void openAbout();
+    }
+  };
+  useEffect(() => {
+    const unlisten = listen<MenuAction>(MENU_EVENT, (e) => actionHandler.current(e.payload));
+    return () => void unlisten.then((fn) => fn());
+  }, []);
 
   // ---- Culling ------------------------------------------------------------
 
@@ -252,12 +389,14 @@ export default function App() {
   // it never sees stale state.
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandler.current = (e: KeyboardEvent) => {
-    if ((e.target as HTMLElement).closest("input, textarea, select")) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    const typing = !!(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
+    const action = shortcutAction(e, typing);
+    if (action) {
       e.preventDefault();
-      if (project && !busy) handleSave(false);
+      actionHandler.current({ action });
       return;
     }
+    if (typing || isModalOpen()) return;
     if (e.ctrlKey || e.metaKey || e.altKey || !project || busy || visibleOrder.length === 0) return;
 
     const last = visibleOrder.length - 1;
@@ -294,6 +433,10 @@ export default function App() {
       case "T":
         dateInputRef.current?.focus(); // edit the selected clip's date & time
         break;
+      case "m":
+      case "M":
+        if (current) setModal("metadata");
+        break;
       case "1":
       case "2":
       case "3":
@@ -311,7 +454,7 @@ export default function App() {
       default:
         return;
     }
-    e.preventDefault(); // e.g. stop Space scrolling the page or pressing a focused button
+    e.preventDefault(); // e.g. stop Space scrolling or pressing a focused button
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keyHandler.current(e);
@@ -322,97 +465,115 @@ export default function App() {
   // ---- Render -------------------------------------------------------------
 
   const rejected = stats.total - stats.kept;
+  const closeModal = () => setModal(null);
 
   return (
-    <main style={{ padding: "1.5rem", fontFamily: "sans-serif" }}>
-      <h1>Vacation Video Importer</h1>
-
-      <div className="toolbar">
-        <button onClick={handleOpen} disabled={busy !== null}>
-          Open project…
-        </button>
-        <button onClick={() => handleSave(false)} disabled={!project || busy !== null}>
-          {busy === "saving" ? "Saving…" : "Save"}
-        </button>
-        <button onClick={() => handleSave(true)} disabled={!project || busy !== null}>
-          Save as…
-        </button>
-        <span>
-          {projectPath ?? (project ? "Not saved yet" : "No project")}
-          {project && dirty && <strong> · Unsaved changes</strong>}
-        </span>
-      </div>
-
-      <div className="toolbar">
-        <button onClick={handlePickFolder} disabled={busy !== null}>
-          Choose folder…
-        </button>
-        <span>{folderPath ?? "No folder selected"}</span>
-        <button onClick={handleImport} disabled={!folderPath || busy !== null}>
-          {busy === "importing" ? "Importing…" : "Import"}
-        </button>
-      </div>
-
-      {busy === "importing" && <ImportProgressView progress={progress} />}
-
-      {failure && <p style={{ color: "red" }}>{failure}</p>}
-
+    <div className="app">
       {project && (
-        <>
-          <div className="summary">
-            <span>
-              <strong>{stats.kept}</strong> of {stats.total} clips kept ·{" "}
-              <strong>{formatDuration(stats.keptSeconds)}</strong> of{" "}
-              {formatDuration(stats.totalSeconds)}
-            </span>
-            <span className="filter toolbar" style={{ margin: 0 }}>
-              <FilterButton value="all" current={filter} onPick={setFilter}>
-                All ({stats.total})
-              </FilterButton>
-              <FilterButton value="kept" current={filter} onPick={setFilter}>
-                Kept ({stats.kept})
-              </FilterButton>
-              <FilterButton value="rejected" current={filter} onPick={setFilter}>
-                Rejected ({rejected})
-              </FilterButton>
-            </span>
-            <label>
-              Device{" "}
-              <select value={deviceFilter} onChange={(e) => setDeviceFilter(e.target.value)}>
-                <option value={ALL_DEVICES}>All devices</option>
-                {devices.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.nickname} ({deviceCounts.get(d.id)?.total ?? 0})
-                  </option>
-                ))}
-                <option value={UNKNOWN_DEVICE}>
-                  Unknown device ({deviceCounts.get(null)?.total ?? 0})
-                </option>
-              </select>
-            </label>
+        <header className="app-header">
+          <div className="toolbar">
+            <button onClick={handleImport} disabled={busy !== null} title={`Import folder (${MOD}+I)`}>
+              Import folder…
+            </button>
+            <button onClick={() => setModal("devices")}>Devices ({devices.length})…</button>
+            <span className="toolbar-gap" />
+            {stats.total > 0 && (
+              <>
+                <span className="filter toolbar">
+                  <FilterButton value="all" current={filter} onPick={setFilter}>
+                    All ({stats.total})
+                  </FilterButton>
+                  <FilterButton value="kept" current={filter} onPick={setFilter}>
+                    Kept ({stats.kept})
+                  </FilterButton>
+                  <FilterButton value="rejected" current={filter} onPick={setFilter}>
+                    Rejected ({rejected})
+                  </FilterButton>
+                </span>
+                <label>
+                  Device{" "}
+                  <select value={deviceFilter} onChange={(e) => setDeviceFilter(e.target.value)}>
+                    <option value={ALL_DEVICES}>All devices</option>
+                    {devices.map((d, i) => (
+                      <option key={d.id} value={d.id}>
+                        {deviceOptionLabel(d.nickname, i)} ({deviceCounts.get(d.id)?.total ?? 0})
+                      </option>
+                    ))}
+                    <option value={UNKNOWN_DEVICE}>
+                      0 · Unknown device ({deviceCounts.get(null)?.total ?? 0})
+                    </option>
+                  </select>
+                </label>
+              </>
+            )}
           </div>
-          <p className="shortcuts">
-            <kbd>←</kbd> <kbd>→</kbd> move · <kbd>K</kbd> keep &amp; next · <kbd>X</kbd> reject
-            &amp; next · <kbd>Space</kbd> toggle · <kbd>1</kbd>–<kbd>9</kbd> set device &amp; next
-            · <kbd>0</kbd> unknown device · <kbd>T</kbd> edit date &amp; time ·{" "}
-            <kbd>Ctrl</kbd>+<kbd>S</kbd> save
-          </p>
+        </header>
+      )}
 
-          {importErrors.length > 0 && (
-            <details style={{ marginBottom: "1rem" }}>
-              <summary style={{ color: "#b45309", cursor: "pointer" }}>
-                {importErrors.length} problem(s) during import
-              </summary>
-              <ul>
-                {importErrors.map((e, i) => (
-                  <li key={i}>
-                    {e.path}: {e.message}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+      {failure && (
+        <div className="error-banner" role="alert">
+          {failure}
+          <button className="small" onClick={() => setFailure(null)} aria-label="Dismiss">
+            ✕
+          </button>
+        </div>
+      )}
 
+      <main className="app-content">
+        {!project ? (
+          <WelcomeView
+            recent={recent}
+            onImport={handleImport}
+            onOpen={handleOpen}
+            onOpenRecent={handleOpenRecent}
+          />
+        ) : project.clips.length === 0 ? (
+          <div className="welcome">
+            <p>This project has no clips yet.</p>
+            <button onClick={handleImport} disabled={busy !== null}>
+              Import folder… ({MOD}+I)
+            </button>
+          </div>
+        ) : (
+          <ClipGrid
+            days={visibleDays}
+            devices={devices}
+            selectedClipId={selectedClipId}
+            onSelect={setSelectedClipId}
+            onToggleInclude={toggleInclude}
+            onAssignDevice={(clipId, deviceId) => assignDevice(clipId, deviceId)}
+          />
+        )}
+      </main>
+
+      {selectedItem && (
+        <ClipDetailsBar
+          key={detailsBarKey(selectedItem)}
+          item={selectedItem}
+          onSetCapturedAt={setCapturedAt}
+          onShowMetadata={() => setModal("metadata")}
+          dateInputRef={dateInputRef}
+        />
+      )}
+
+      <StatusBar
+        projectName={projectName}
+        dirty={dirty}
+        stats={stats}
+        visibleCount={visibleOrder.length}
+        importing={busy === "importing" ? { progress } : null}
+        busyLabel={busy === "saving" ? "Saving" : busy === "loading" ? "Opening" : null}
+        problemCount={importErrors.length}
+        onShowProblems={() => setModal("problems")}
+        onShowShortcuts={() => setModal("shortcuts")}
+      />
+
+      {modal === "shortcuts" && <ShortcutsModal onClose={closeModal} />}
+      {modal === "metadata" && selectedItem && (
+        <MetadataModal source={selectedItem.source} onClose={closeModal} />
+      )}
+      {modal === "devices" && project && (
+        <Modal title="Devices" onClose={closeModal} className="wide">
           <DevicesPanel
             devices={devices}
             counts={deviceCounts}
@@ -423,27 +584,30 @@ export default function App() {
             onAdd={handleAddDevice}
             onRemove={handleRemoveDevice}
           />
-
-          <ClipGrid
-            days={visibleDays}
-            devices={devices}
-            selectedClipId={selectedClipId}
-            onSelect={setSelectedClipId}
-            onToggleInclude={toggleInclude}
-            onAssignDevice={(clipId, deviceId) => assignDevice(clipId, deviceId)}
-          />
-
-          {selectedItem && (
-            <ClipDetailsBar
-              key={detailsBarKey(selectedItem)}
-              item={selectedItem}
-              onSetCapturedAt={setCapturedAt}
-              dateInputRef={dateInputRef}
-            />
-          )}
-        </>
+        </Modal>
       )}
-    </main>
+      {modal === "problems" && (
+        <Modal title={`Import problems (${importErrors.length})`} onClose={closeModal} className="wide">
+          <ul className="problem-list">
+            {importErrors.map((e, i) => (
+              <li key={i}>
+                <code>{e.path}</code>
+                <div>{e.message}</div>
+              </li>
+            ))}
+          </ul>
+        </Modal>
+      )}
+      {modal === "about" && (
+        <Modal title={`About ${APP_NAME}`} onClose={closeModal}>
+          <p>
+            <strong>{APP_NAME}</strong> {appVersion && `version ${appVersion}`}
+          </p>
+          <p>Import, cull and organize vacation videos.</p>
+          <p className="muted">Metadata by ExifTool (Phil Harvey); thumbnails by FFmpeg.</p>
+        </Modal>
+      )}
+    </div>
   );
 }
 

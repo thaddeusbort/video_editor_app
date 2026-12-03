@@ -17,6 +17,14 @@ use crate::models::{Device, Project};
 /// devices as needed. Clips the user already assigned are left alone, and
 /// clips whose source has no make or model stay unassigned.
 pub fn assign_devices(project: &mut Project) {
+    assign_devices_where(project, |_| true);
+}
+
+/// `assign_devices`, limited to clips for which `include(source_file_id)`
+/// is true. Used after re-reading metadata on open, so only clips whose
+/// make/model just became known are touched - a clip the user deliberately
+/// marked "unknown device" stays that way.
+pub fn assign_devices_where(project: &mut Project, include: impl Fn(&str) -> bool) {
     let source_make_model: HashMap<&str, (Option<String>, Option<String>)> = project
         .source_files
         .iter()
@@ -24,6 +32,9 @@ pub fn assign_devices(project: &mut Project) {
         .collect();
 
     for clip in &mut project.clips {
+        if !include(&clip.source_file_id) {
+            continue;
+        }
         let already_valid = clip
             .device_nickname_id
             .as_ref()
@@ -190,6 +201,24 @@ mod tests {
         assign_devices(&mut p);
         assert_eq!(p.devices.len(), 1);
         assert_eq!(p.devices[0].nickname, "HERO12");
+    }
+
+    #[test]
+    fn reopening_fills_devices_from_stored_metadata_but_respects_unknown_choices() {
+        // Imported by an older mapping: no make/model found, all unknown.
+        let mut p = project(&[(None, None), (None, None), (Some("Apple"), Some("iPhone 15"))]);
+        p.source_files[0].raw_metadata = serde_json::json!({ "QuickTime:AndroidModel": "Pixel 8" });
+        p.source_files[1].raw_metadata = serde_json::json!({ "QuickTime:Encoder": "Lavf60" });
+        // The user deliberately marked the iPhone clip "unknown device".
+        p.clips[2].device_nickname_id = None;
+
+        let refreshed = crate::metadata::refresh_device_fields(&mut p);
+        assert_eq!(refreshed, vec!["s0".to_string()]);
+        assign_devices_where(&mut p, |id| refreshed.iter().any(|r| r == id));
+
+        assert_eq!(device_of(&p, 0).unwrap().nickname, "Pixel 8");
+        assert!(p.clips[1].device_nickname_id.is_none(), "still nothing to go on");
+        assert!(p.clips[2].device_nickname_id.is_none(), "user's unknown choice kept");
     }
 
     #[test]

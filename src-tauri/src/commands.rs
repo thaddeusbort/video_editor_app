@@ -5,14 +5,16 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 use crate::devices;
 use crate::extensions;
 use crate::hashing;
 use crate::metadata;
+use crate::menu;
 use crate::migrations;
+use crate::recent::{self, RecentProjects};
 use crate::models::{
     Clip, ImportFileError, ImportOutcome, ImportPhase, ImportProgress, InOutRange, Project,
     SourceFile, IMPORT_PROGRESS_EVENT, SCHEMA_VERSION,
@@ -52,7 +54,16 @@ pub fn load_project(path: String) -> Result<Project, String> {
     let value: serde_json::Value = serde_json::from_str(&contents)
         .map_err(|e| format!("failed to parse '{path}' as a project file: {e}"))?;
     // Older files are upgraded in memory; saving writes the current version.
-    migrations::upgrade_project(value).map_err(|e| format!("can't open '{path}': {e}"))
+    let mut project =
+        migrations::upgrade_project(value).map_err(|e| format!("can't open '{path}': {e}"))?;
+
+    // Pick up devices the current tag mapping can find in metadata stored
+    // by an older version of the app.
+    let refreshed = metadata::refresh_device_fields(&mut project);
+    if !refreshed.is_empty() {
+        devices::assign_devices_where(&mut project, |id| refreshed.iter().any(|r| r == id));
+    }
+    Ok(project)
 }
 
 #[tauri::command]
@@ -213,4 +224,54 @@ fn thumbnail_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .app_data_dir()
         .map_err(|e| format!("failed to resolve app data directory: {e}"))?;
     Ok(dir.join("thumbnails"))
+}
+
+// ---- Open Recent ------------------------------------------------------------
+
+#[tauri::command]
+pub fn get_recent_projects(state: State<RecentProjects>) -> Vec<String> {
+    state.0.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
+/// Records a project the user just opened or saved; returns the new list.
+#[tauri::command]
+pub fn add_recent_project(
+    app: AppHandle,
+    state: State<RecentProjects>,
+    path: String,
+) -> Result<Vec<String>, String> {
+    update_recent(&app, &state, |l| recent::with_added(l, &path))
+}
+
+#[tauri::command]
+pub fn remove_recent_project(
+    app: AppHandle,
+    state: State<RecentProjects>,
+    path: String,
+) -> Result<Vec<String>, String> {
+    update_recent(&app, &state, |l| recent::without(l, &path))
+}
+
+#[tauri::command]
+pub fn clear_recent_projects(
+    app: AppHandle,
+    state: State<RecentProjects>,
+) -> Result<Vec<String>, String> {
+    update_recent(&app, &state, |_| Vec::new())
+}
+
+/// Applies a change to the recent list, persists it and rebuilds the menu.
+fn update_recent(
+    app: &AppHandle,
+    state: &State<RecentProjects>,
+    change: impl FnOnce(&[String]) -> Vec<String>,
+) -> Result<Vec<String>, String> {
+    let list = {
+        let mut guard = state.0.lock().map_err(|_| "recent list lock poisoned")?;
+        *guard = change(&guard);
+        guard.clone()
+    };
+    recent::save(app, &list)?;
+    menu::install(app, &list).map_err(|e| format!("failed to update menu: {e}"))?;
+    Ok(list)
 }

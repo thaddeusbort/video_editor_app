@@ -280,15 +280,12 @@ button.small {
   outline: 1px solid var(--reject);
 }
 
-/* Selected clip's details, pinned to the bottom of the window. */
+/* Selected clip's details, between the content and the status bar. */
 .details-bar {
-  position: sticky;
-  bottom: 0;
-  margin: 1rem -1.5rem -1.5rem;
-  padding: 0.6rem 1.5rem;
+  flex: none;
+  padding: 0.5rem 1rem;
   background: var(--card-bg);
   border-top: 1px solid var(--card-border);
-  box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.12);
   display: flex;
   flex-wrap: wrap;
   gap: 0.3rem 1.25rem;
@@ -317,4 +314,194 @@ button.small {
   border-radius: 4px;
   padding: 0.15em 0.3em;
   color-scheme: light dark;
+}
+
+/* ---- App layout: fixed header, scrolling content, fixed bottom bars ---- */
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  overflow: hidden; /* only .app-content scrolls */
+  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
+}
+:root {
+  --chrome-bg: #ececec;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --chrome-bg: #262626;
+  }
+}
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.app-header {
+  flex: none;
+  padding: 0.5rem 1rem;
+  background: var(--chrome-bg);
+  border-bottom: 1px solid var(--card-border);
+}
+.app-header .toolbar {
+  margin: 0;
+}
+.toolbar-gap {
+  flex: 1;
+}
+.app-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 1rem 1rem;
+}
+.error-banner {
+  flex: none;
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 1rem;
+  background: var(--reject);
+  color: #fff;
+  font-size: 0.9em;
+}
+
+.status-bar {
+  flex: none;
+  display: flex;
+  gap: 1.25rem;
+  align-items: center;
+  padding: 0.2rem 1rem;
+  background: var(--chrome-bg);
+  border-top: 1px solid var(--card-border);
+  font-size: 0.8em;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.status-spacer {
+  flex: 1;
+}
+.status-dirty {
+  color: var(--accent);
+}
+.status-progress progress {
+  width: 140px;
+  vertical-align: middle;
+}
+button.status-link,
+button.link {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+button.status-link:hover,
+button.link:hover {
+  text-decoration: underline;
+}
+button.status-link.warn {
+  color: #b45309;
+}
+.muted {
+  color: var(--muted);
+}
+
+.welcome {
+  max-width: 44rem;
+  margin: 2rem auto;
+}
+.recent-list {
+  list-style: none;
+  padding: 0;
+}
+.recent-list li {
+  margin: 0.3rem 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-list .muted {
+  font-size: 0.85em;
+}
+
+/* ---- Modals ---- */
+dialog.modal {
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  padding: 0;
+  max-width: min(32rem, 90vw);
+  max-height: 85vh;
+  color: inherit;
+  background: var(--card-bg);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+}
+dialog.modal.wide {
+  max-width: min(56rem, 92vw);
+  width: 56rem;
+}
+dialog.modal::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--card-border);
+}
+.modal-header h2 {
+  font-size: 1.05rem;
+  margin: 0;
+}
+.modal-body {
+  padding: 0.75rem 1rem 1rem;
+  overflow: auto;
+  max-height: calc(85vh - 3rem);
+}
+.shortcut-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: 0 2rem;
+}
+.shortcut-groups h3 {
+  font-size: 0.95rem;
+  margin: 0.75rem 0 0.25rem;
+}
+.shortcut-table td {
+  padding: 0.15rem 1rem 0.15rem 0;
+  vertical-align: top;
+  font-size: 0.9em;
+}
+.shortcut-table td:first-child {
+  white-space: nowrap;
+}
+.metadata-filter {
+  flex: 1;
+  min-width: 12rem;
+  font: inherit;
+  padding: 0.25em 0.5em;
+}
+.metadata-text {
+  width: 100%;
+  box-sizing: border-box;
+  height: 55vh;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.8em;
+  color: inherit;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+}
+.problem-list {
+  padding-left: 1.2rem;
+  font-size: 0.9em;
+}
+.problem-list li {
+  margin-bottom: 0.5rem;
 }

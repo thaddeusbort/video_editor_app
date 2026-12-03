@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DeviceCounts } from "../lib/devices";
 import { formatClockOffset, parseClockOffset } from "../lib/dates";
 import type { Device } from "../types/project";
@@ -30,8 +30,9 @@ export default function DevicesPanel({
   const [focusId, setFocusId] = useState<string | null>(null);
   const unknown = counts.get(null);
 
-  // Focus the name field of a device that was just added.
-  useEffect(() => {
+  // Focus the name field of a device that was just added. A layout effect,
+  // so the field has focus before the next paint and no keystrokes are lost.
+  useLayoutEffect(() => {
     if (focusId) {
       const input = inputs.current.get(focusId);
       input?.focus();
@@ -41,8 +42,7 @@ export default function DevicesPanel({
   }, [focusId, devices]);
 
   return (
-    <details className="devices" open>
-      <summary>Devices ({devices.length})</summary>
+    <div className="devices">
       <table>
         <thead>
           <tr>
@@ -115,7 +115,7 @@ export default function DevicesPanel({
         <code>-1:30</code>. Rename a device by editing its name. To tell apart two identical phones, add a device and
         move clips to it with the menu on each clip, or select a clip and press the device's number.
       </p>
-    </details>
+    </div>
   );
 }
 
@@ -145,6 +145,7 @@ function NicknameInput({
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
         if (e.key === "Escape") {
+          e.preventDefault(); // undo the edit, don't also close the dialog
           onRename(device.id, original.current);
           // Blur after React re-renders the restored value.
           const el = e.currentTarget;
@@ -195,6 +196,7 @@ function ClockOffsetInput({
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
         if (e.key === "Escape") {
+          e.preventDefault(); // undo the edit, don't also close the dialog
           setDraft(stored);
           const el = e.currentTarget;
           requestAnimationFrame(() => el.blur());

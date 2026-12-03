@@ -163,3 +163,8 @@ function ClipCard({
     </div>
   );
 }
+
+/** "1 · Drone": the number is the device's keyboard shortcut (1-9). */
+export function deviceOptionLabel(nickname: string, index: number): string {
+  return index < 9 ? `${index + 1} · ${nickname}` : nickname;
+}

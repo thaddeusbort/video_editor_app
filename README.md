@@ -102,50 +102,48 @@ npm run tauri dev
 
 ## Using the app
 
-1. **Choose folder… → Import.** Every video under the folder is read; a
-   progress bar shows each stage. Problems with individual files are listed
-   under "problem(s) during import" and don't stop the rest.
+The window has a menu bar (**File**, **Edit**, **Help**), a fixed toolbar
+at the top, the clip grid (the only part that scrolls), a details bar for
+the selected clip and a status bar at the bottom.
+
+1. **File › Import Folder…** (<kbd>Ctrl</kbd>+<kbd>I</kbd>). Every video
+   under the folder is read; progress shows in the status bar. Files that
+   had problems are counted there too; click the count for the list.
 2. **Cull.** Clips are grouped by the day they were shot and sorted by
-   time. Click a clip to select it, or use the keyboard:
-
-   | Key | Action |
-   | --- | --- |
-   | <kbd>←</kbd> / <kbd>→</kbd> | Previous / next clip |
-   | <kbd>Home</kbd> / <kbd>End</kbd> | First / last clip |
-   | <kbd>K</kbd> | Keep, then move to the next clip |
-   | <kbd>X</kbd> | Reject, then move to the next clip |
-   | <kbd>Space</kbd> | Toggle keep/reject without moving |
-   | <kbd>1</kbd>–<kbd>9</kbd> | Move the clip to that device (numbered in the Devices list), then next |
-   | <kbd>0</kbd> | Mark the clip's device as unknown, then next |
-   | <kbd>T</kbd> | Edit the selected clip's date & time (Enter to set, Escape to cancel) |
-   | <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd> | Save |
-
-   The **All / Kept / Rejected** buttons and the **Device** menu filter the
-   grid. The summary line shows how many clips are kept and the running
-   length of the kept clips.
-3. **Name your devices.** Import groups clips into devices by the camera
-   make/model in their metadata. In the **Devices** list, rename them
-   ("Drone", "Sam's phone"). Two identical phones look the same in
+   time. Click a clip, or use <kbd>←</kbd>/<kbd>→</kbd>, <kbd>K</kbd> keep,
+   <kbd>X</kbd> reject. The **All / Kept / Rejected** buttons and the
+   **Device** menu filter the grid; the status bar shows how many clips
+   are kept and the running length of the kept clips.
+3. **Name your devices** in **Devices…** on the toolbar. Import groups
+   clips into devices by the camera make/model in their metadata; rename
+   them ("Drone", "Sam's phone"). Two identical phones look the same in
    metadata, so to split them: **Add device**, then move clips to it with
    the menu on each clip, or filter to that phone's clips and press the new
-   device's number on each clip that belongs to it. A clip's device can be
-   changed the same way if metadata got it wrong.
+   device's number on each clip that belongs to it.
 4. **Fix dates.**
    - *A whole device's clock was off* (a drone recording UTC, a camera
      still on home time, a clock a few minutes out): enter a **clock
-     offset** for it in the Devices list, like `+13:00`, `-1:30` or
-     `+0:03:20`. Its clips move to the corrected times and days, marked
-     **±** on the card. The offset is stored, so it can be changed or
-     cleared later and applies to that device's clips in future imports.
-   - *One clip's date is wrong or missing*: select it and edit **Date &
-     time** in the bar at the bottom (or press <kbd>T</kbd>). Hand-set
-     times are marked **✎** and take priority over the device offset; **Use
-     recorded time** undoes it.
-5. **Save / Save as… / Open project….** Keep/reject decisions, devices and
-   date fixes are stored in the project file. Project files from older
-   versions of the app open normally and are upgraded when you save.
-   Importing, opening another project or closing the window asks first if
-   there are unsaved changes.
+     offset** for it in Devices, like `+13:00`, `-1:30` or `+0:03:20`. Its
+     clips move to the corrected times and days, marked **±** on the card.
+   - *One clip's date is wrong or missing*: edit **Date & time** in the
+     details bar (or press <kbd>T</kbd>). Hand-set times are marked **✎**
+     and take priority over the device offset; **Use recorded time** undoes
+     it.
+5. **File › Save / Save As… / Open Project… / Open Recent / New Project.**
+   Keep/reject decisions, devices and date fixes are stored in the project
+   file. Projects you open or save appear under **Open Recent** and on the
+   start screen. Older project files open normally and are upgraded when
+   saved. New, open, import and exit all ask first if there are unsaved
+   changes; the window title shows ● while there are.
+
+**Keyboard shortcuts:** press <kbd>Ctrl</kbd>+<kbd>/</kbd> (also
+<kbd>Ctrl</kbd>+<kbd>?</kbd>, <kbd>F1</kbd>, or <kbd>?</kbd>), or use
+**Help › Keyboard Shortcuts**, for the full list. On macOS, <kbd>Cmd</kbd>
+replaces <kbd>Ctrl</kbd>.
+
+**Metadata viewer:** **Metadata…** in the details bar (or <kbd>M</kbd>)
+lists every tag ExifTool reported for the selected clip, with a filter and
+a copy button: useful when a device or date isn't detected.
 
 Capture times are shown as the local time the camera recorded (a clip shot
 at 23:30 in New Zealand stays on that day), never converted to the
@@ -214,6 +212,20 @@ PROJECT_JSON_PATH=/path/to/project.json cargo run --example roundtrip_smoke_test
   time (`Clip.manualOverrides.capturedAt`), else its metadata time moved by
   its device's `clockOffsetSeconds`. Sorting and day grouping use the
   effective time.
+- **Menu**: `src-tauri/src/menu.rs` builds the native menu and forwards
+  clicks to the frontend as a `menu-action` event; `src/lib/menu.ts` maps
+  the same shortcuts on the frontend and drops an action fired twice in a
+  moment (a shortcut can reach both the menu and the page, depending on
+  the platform). The recent-projects list lives in Rust
+  (`src-tauri/src/recent.rs`, saved as `recent-projects.json` in the app
+  config directory), which rebuilds the Open Recent submenu when it changes.
+- **Device detection**: make/model come from `QuickTime:Make/Model`
+  (Apple, older DJI), `QuickTime:AndroidManufacturer/AndroidModel`
+  (Android phones), `EXIF:` or `XMP:Make/Model`. Current DJI drones and
+  cameras write no make/model at all; as a fallback an `Encoder` tag
+  starting with "DJI" is used as the device name. When a project is opened,
+  clips with no detected device are re-checked against the stored
+  metadata, so mapping improvements apply without re-importing.
 - **Saving**: `save_project` stamps `modifiedAt` and writes via a temp file
   plus rename, so an interrupted save can't leave a half-written project.
   `load_project` upgrades older files and refuses ones from a newer version.
@@ -249,6 +261,9 @@ before work starts. The data model already reserves fields for steps 2-3
       hand-set date & time. Device fixes are the device reassignment above
 - [x] Unsaved-changes tracking and a prompt before import, open or closing
       the window discards them
+- [x] Desktop app shell: native File/Edit/Help menus with Open Recent,
+      keyboard-shortcuts dialog, status bar, fixed toolbar with only the
+      grid scrolling, no browser right-click menu, metadata viewer
 
 ### Step 3 - Trimming
 
@@ -264,6 +279,12 @@ before work starts. The data model already reserves fields for steps 2-3
       edit list for another editor
 
 ### Cross-cutting / known issues
+
+- Current DJI drones/cameras store their model only in an embedded
+  telemetry stream, which ExifTool reads only with `-ee` (slow: it walks
+  every frame) and version 13.05+. Until a fast way to read just the first
+  sample is in place, DJI devices rely on the Encoder-tag fallback or a
+  manual rename/reassign.
 
 - Add a folder to an existing project, or re-import, matching files by hash
   so culling decisions survive and moved files are found again.

@@ -12,6 +12,7 @@ interface Props {
   item: TimelineItem;
   /** `null` clears a hand-set time, going back to the recorded one. */
   onSetCapturedAt: (clipId: string, iso: string | null) => void;
+  onShowMetadata: () => void;
   dateInputRef: React.RefObject<HTMLInputElement>;
 }
 
@@ -25,7 +26,12 @@ interface Props {
  * moment where the previous clip's date is in the field, and a quick T +
  * Enter would copy it onto the newly selected clip.
  */
-export default function ClipDetailsBar({ item, onSetCapturedAt, dateInputRef }: Props) {
+export default function ClipDetailsBar({
+  item,
+  onSetCapturedAt,
+  onShowMetadata,
+  dateInputRef,
+}: Props) {
   const { clip, source, device, captured, recorded, origin } = item;
   const shown = captured ? formatCapturedParts(captured) : null;
   const [draft, setDraft] = useState(toDateTimeInputValue(shown));
@@ -42,7 +48,10 @@ export default function ClipDetailsBar({ item, onSetCapturedAt, dateInputRef }: 
   return (
     <div className="details-bar">
       <div>
-        <strong>{source.filename}</strong> · {device?.nickname ?? "Unknown device"}
+        <strong>{source.filename}</strong> · {device?.nickname ?? "Unknown device"}{" "}
+        <button className="small" onClick={onShowMetadata} title="All metadata tags (M)">
+          Metadata…
+        </button>
       </div>
       <div className="details-times">
         <span>Recorded: {recorded ? describe(recorded) : "no date in metadata"}</span>
