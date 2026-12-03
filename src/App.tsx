@@ -41,6 +41,7 @@ import ClipGrid, { deviceOptionLabel } from "./components/ClipGrid";
 import ClipDetailsBar, { detailsBarKey } from "./components/ClipDetailsBar";
 import DevicesPanel from "./components/DevicesPanel";
 import MetadataModal from "./components/MetadataModal";
+import PreviewPane from "./components/PreviewPane";
 import Modal, { isModalOpen } from "./components/Modal";
 import ShortcutsModal from "./components/ShortcutsModal";
 import StatusBar from "./components/StatusBar";
@@ -59,6 +60,26 @@ const MOD = modKeyLabel(navigator.platform);
 
 type Busy = "importing" | "saving" | "loading" | null;
 type ModalName = "shortcuts" | "about" | "devices" | "problems" | "metadata" | null;
+
+/** Small per-machine UI preferences; storage may be unavailable, so never throw. */
+function loadPref(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === "1";
+  } catch {
+    return fallback;
+  }
+}
+function savePref(key: string, value: boolean) {
+  try {
+    localStorage.setItem(key, value ? "1" : "0");
+  } catch {
+    // not remembered; harmless
+  }
+}
+
+/** Seconds that Shift+Left/Right jump in the preview. */
+const SEEK_STEP = 5;
 
 function emptyProject(): Project {
   const now = new Date().toISOString();
@@ -87,6 +108,11 @@ export default function App() {
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalName>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [showPreview, setShowPreview] = useState(() => loadPref("preview.visible", true));
+  const [autoplay, setAutoplay] = useState(() => loadPref("preview.autoplay", false));
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => savePref("preview.visible", showPreview), [showPreview]);
+  useEffect(() => savePref("preview.autoplay", autoplay), [autoplay]);
 
   const timeline = useMemo(() => (project ? buildTimeline(project) : []), [project]);
   const visibleDays = useMemo(
@@ -399,6 +425,27 @@ export default function App() {
     if (typing || isModalOpen()) return;
     if (e.ctrlKey || e.metaKey || e.altKey || !project || busy || visibleOrder.length === 0) return;
 
+    // Preview player: Shift+arrows seek, P plays/pauses, V shows/hides it.
+    const video = videoRef.current;
+    if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      if (video) {
+        const step = e.key === "ArrowLeft" ? -SEEK_STEP : SEEK_STEP;
+        video.currentTime = Math.max(0, Math.min(video.duration || Infinity, video.currentTime + step));
+      }
+      return;
+    }
+    if (e.key === "p" || e.key === "P") {
+      e.preventDefault();
+      if (video) void (video.paused ? video.play().catch(() => {}) : video.pause());
+      return;
+    }
+    if (e.key === "v" || e.key === "V") {
+      e.preventDefault();
+      setShowPreview((s) => !s);
+      return;
+    }
+
     const last = visibleOrder.length - 1;
     const i = selectedClipId ? visibleOrder.indexOf(selectedClipId) : -1;
     const current = i >= 0 ? visibleOrder[i] : null;
@@ -476,6 +523,14 @@ export default function App() {
               Import folder…
             </button>
             <button onClick={() => setModal("devices")}>Devices ({devices.length})…</button>
+            <button
+              aria-pressed={showPreview}
+              className="toggle"
+              onClick={() => setShowPreview((s) => !s)}
+              title="Show or hide the preview player (V)"
+            >
+              Preview
+            </button>
             <span className="toolbar-gap" />
             {stats.total > 0 && (
               <>
@@ -519,32 +574,49 @@ export default function App() {
         </div>
       )}
 
-      <main className="app-content">
-        {!project ? (
-          <WelcomeView
-            recent={recent}
-            onImport={handleImport}
-            onOpen={handleOpen}
-            onOpenRecent={handleOpenRecent}
-          />
-        ) : project.clips.length === 0 ? (
-          <div className="welcome">
-            <p>This project has no clips yet.</p>
-            <button onClick={handleImport} disabled={busy !== null}>
-              Import folder… ({MOD}+I)
-            </button>
-          </div>
-        ) : (
-          <ClipGrid
-            days={visibleDays}
-            devices={devices}
-            selectedClipId={selectedClipId}
-            onSelect={setSelectedClipId}
-            onToggleInclude={toggleInclude}
-            onAssignDevice={(clipId, deviceId) => assignDevice(clipId, deviceId)}
-          />
+      <div className="workspace">
+        <main className="app-content">
+          {!project ? (
+            <WelcomeView
+              recent={recent}
+              onImport={handleImport}
+              onOpen={handleOpen}
+              onOpenRecent={handleOpenRecent}
+            />
+          ) : project.clips.length === 0 ? (
+            <div className="welcome">
+              <p>This project has no clips yet.</p>
+              <button onClick={handleImport} disabled={busy !== null}>
+                Import folder… ({MOD}+I)
+              </button>
+            </div>
+          ) : (
+            <ClipGrid
+              days={visibleDays}
+              devices={devices}
+              selectedClipId={selectedClipId}
+              onSelect={setSelectedClipId}
+              onToggleInclude={toggleInclude}
+              onAssignDevice={(clipId, deviceId) => assignDevice(clipId, deviceId)}
+            />
+          )}
+        </main>
+        {showPreview && project && project.clips.length > 0 && (
+          <aside className="preview-pane" aria-label="Preview">
+            {selectedItem ? (
+              <PreviewPane
+                key={selectedItem.clip.id}
+                item={selectedItem}
+                autoplay={autoplay}
+                onAutoplayChange={setAutoplay}
+                videoRef={videoRef}
+              />
+            ) : (
+              <p className="muted">Select a clip to preview it.</p>
+            )}
+          </aside>
         )}
-      </main>
+      </div>
 
       {selectedItem && (
         <ClipDetailsBar

@@ -14,6 +14,7 @@ use crate::hashing;
 use crate::metadata;
 use crate::menu;
 use crate::migrations;
+use crate::preview;
 use crate::recent::{self, RecentProjects};
 use crate::models::{
     Clip, ImportFileError, ImportOutcome, ImportPhase, ImportProgress, InOutRange, Project,
@@ -47,10 +48,18 @@ pub fn save_project(mut project: Project, path: String) -> Result<Project, Strin
     Ok(project)
 }
 
+/// Opens a project file and lets the player read its videos.
 #[tauri::command]
-pub fn load_project(path: String) -> Result<Project, String> {
+pub fn load_project(app: AppHandle, path: String) -> Result<Project, String> {
+    let project = read_project_file(&path)?;
+    preview::grant_project_media(&app, &project);
+    Ok(project)
+}
+
+/// Reads, upgrades and refreshes a project file (no app state involved).
+pub fn read_project_file(path: &str) -> Result<Project, String> {
     let contents =
-        std::fs::read_to_string(&path).map_err(|e| format!("failed to read '{path}': {e}"))?;
+        std::fs::read_to_string(path).map_err(|e| format!("failed to read '{path}': {e}"))?;
     let value: serde_json::Value = serde_json::from_str(&contents)
         .map_err(|e| format!("failed to parse '{path}' as a project file: {e}"))?;
     // Older files are upgraded in memory; saving writes the current version.
@@ -214,8 +223,23 @@ pub async fn import_folder(app: AppHandle, folder_path: String) -> Result<Import
         devices: Vec::new(),
     };
     devices::assign_devices(&mut project);
+    preview::grant_project_media(&app, &project);
 
     Ok(ImportOutcome { project, errors })
+}
+
+/// Path of a playable preview copy of one of the project's videos, made
+/// with FFmpeg on first request (see preview.rs).
+#[tauri::command]
+pub async fn prepare_preview(
+    app: AppHandle,
+    locks: State<'_, preview::PreviewLocks>,
+    path: String,
+    hash: String,
+    duration_seconds: Option<f64>,
+) -> Result<String, String> {
+    let out = preview::prepare(&app, &locks, &path, &hash, duration_seconds).await?;
+    Ok(out.to_string_lossy().into_owned())
 }
 
 fn thumbnail_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {

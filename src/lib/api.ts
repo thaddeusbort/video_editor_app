@@ -37,3 +37,24 @@ export function removeRecentProject(path: string): Promise<string[]> {
 export function clearRecentProjects(): Promise<string[]> {
   return invoke("clear_recent_projects");
 }
+
+/** Event emitted while a preview copy is made. Mirrors preview.rs. */
+export const PREVIEW_PROGRESS_EVENT = "preview-progress";
+
+export interface PreviewProgress {
+  hash: string;
+  /** 0..1, or null when the clip's duration is unknown. */
+  fraction: number | null;
+}
+
+/**
+ * Path of a 720p H.264 preview copy of one of the open project's videos,
+ * made with FFmpeg on first request and cached by content hash.
+ */
+export function preparePreview(
+  path: string,
+  hash: string,
+  durationSeconds: number | null,
+): Promise<string> {
+  return invoke("prepare_preview", { path, hash, durationSeconds });
+}

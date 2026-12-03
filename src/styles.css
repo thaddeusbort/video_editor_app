@@ -505,3 +505,82 @@ dialog.modal::backdrop {
 .problem-list li {
   margin-bottom: 0.5rem;
 }
+
+/* ---- Workspace: clip grid + preview pane side by side ---- */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.workspace .app-content {
+  min-width: 0;
+}
+.preview-pane {
+  flex: none;
+  width: clamp(320px, 38%, 640px);
+  overflow: auto;
+  padding: 0.75rem 1rem;
+  border-left: 1px solid var(--card-border);
+  background: var(--chrome-bg);
+}
+.preview-stage {
+  background: #000;
+  border-radius: 6px;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.preview-stage video {
+  width: 100%;
+  height: 100%;
+  background: #000;
+}
+.preview-status {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-size: cover;
+  background-position: center;
+}
+.preview-status-box {
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  max-width: 85%;
+  text-align: center;
+  font-size: 0.85em;
+  line-height: 1.5;
+}
+.preview-status-box progress {
+  width: 100%;
+  margin-top: 0.4rem;
+}
+.preview-error {
+  color: #ddd;
+  font-size: 0.85em;
+  word-break: break-word;
+  margin: 0.3rem 0;
+}
+.preview-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 0.4rem;
+  font-size: 0.8em;
+}
+.preview-autoplay {
+  white-space: nowrap;
+}
+button.link.preview-fallback {
+  font-size: 0.8em;
+  margin-top: 0.2rem;
+}
+button.toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}

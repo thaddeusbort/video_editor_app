@@ -8,6 +8,7 @@ mod menu;
 mod metadata;
 mod migrations;
 mod models;
+pub mod preview;
 mod recent;
 mod scanner;
 mod thumbnails;
@@ -18,6 +19,8 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(recent::RecentProjects::default())
+        .manage(preview::MediaAccess::default())
+        .manage(preview::PreviewLocks::default())
         .setup(|app| {
             let list = recent::load(app.handle());
             *app.state::<recent::RecentProjects>().0.lock().unwrap() = list.clone();
@@ -34,6 +37,7 @@ pub fn run() {
             commands::add_recent_project,
             commands::remove_recent_project,
             commands::clear_recent_projects,
+            commands::prepare_preview,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

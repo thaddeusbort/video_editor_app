@@ -22,6 +22,14 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     ],
   },
   {
+    title: "Preview",
+    rows: [
+      { combos: [["P"]], action: "Play / pause" },
+      { combos: [["Shift", "←"], ["Shift", "→"]], action: "Back / forward 5 seconds" },
+      { combos: [["V"]], action: "Show / hide the preview player" },
+    ],
+  },
+  {
     title: "Devices & dates",
     rows: [
       { combos: [["1"], ["9"]], join: "–", action: "Move clip to that device (numbered in Devices), then next" },

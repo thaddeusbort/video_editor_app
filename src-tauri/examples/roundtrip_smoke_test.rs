@@ -3,7 +3,7 @@
 //!   PROJECT_JSON_PATH=/path/to/project.json cargo run --example roundtrip_smoke_test
 fn main() {
     let path = std::env::var("PROJECT_JSON_PATH").expect("set PROJECT_JSON_PATH");
-    let project = video_editor_app_lib::commands::load_project(path.clone())
+    let project = video_editor_app_lib::commands::read_project_file(&path)
         .expect("load_project should parse a freshly-imported project");
 
     let tmp_out = format!("{path}.roundtrip.json");
@@ -16,7 +16,7 @@ fn main() {
         "atomic save should not leave its temp file behind"
     );
     println!("save stamped modifiedAt: {} -> {}", project.modified_at, saved.modified_at);
-    let reloaded = video_editor_app_lib::commands::load_project(tmp_out)
+    let reloaded = video_editor_app_lib::commands::read_project_file(&tmp_out)
         .expect("load_project should parse what save_project just wrote");
 
     assert_eq!(project.source_files.len(), reloaded.source_files.len());
@@ -29,7 +29,7 @@ fn main() {
     let mut bad_project = reloaded;
     bad_project.schema_version = 999;
     std::fs::write(&bad, serde_json::to_string(&bad_project).unwrap()).unwrap();
-    match video_editor_app_lib::commands::load_project(bad) {
+    match video_editor_app_lib::commands::read_project_file(&bad) {
         Err(e) => println!("correctly rejected future schema version: {e}"),
         Ok(_) => panic!("load_project should have rejected an unsupported schema version"),
     }

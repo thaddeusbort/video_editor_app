@@ -15,6 +15,8 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        // import_folder grants the player access to the imported videos.
+        .manage(video_editor_app_lib::preview::MediaAccess::default())
         .setup(move |app| {
             let handle = app.handle().clone();
             // Progress goes to stderr so stdout stays pure JSON.

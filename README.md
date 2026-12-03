@@ -141,6 +141,13 @@ the selected clip and a status bar at the bottom.
 **Help › Keyboard Shortcuts**, for the full list. On macOS, <kbd>Cmd</kbd>
 replaces <kbd>Ctrl</kbd>.
 
+**Preview:** the pane to the right of the grid plays the selected clip
+(<kbd>P</kbd> play/pause, <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> jump
+5 s, <kbd>V</kbd> show/hide, optional Autoplay). It plays the original
+file when it can; formats the system can't play (often HEVC on Windows,
+AVI, MTS) get a 720p preview copy made by FFmpeg the first time, with
+progress shown, and reused after that.
+
 **Metadata viewer:** **Metadata…** in the details bar (or <kbd>M</kbd>)
 lists every tag ExifTool reported for the selected clip, with a filter and
 a copy button: useful when a device or date isn't detected.
@@ -160,7 +167,7 @@ cargo test --manifest-path src-tauri/Cargo.toml  # Rust backend
 
 ## Verifying the sidecar/import pipeline without the UI
 
-Two example binaries exercise the backend directly against a real Tauri
+Example binaries exercise the backend directly against a real Tauri
 runtime (useful for confirming your sidecar binaries are wired up
 correctly without clicking through the UI):
 
@@ -170,6 +177,9 @@ IMPORT_SMOKE_TEST_DIR=/path/to/some/videos cargo run --example import_smoke_test
 
 # Round-trips save_project/load_project; checks modifiedAt stamping and schema-version rejection
 PROJECT_JSON_PATH=/path/to/project.json cargo run --example roundtrip_smoke_test --manifest-path src-tauri/Cargo.toml
+
+# Imports a folder, then makes a preview copy of every clip, printing progress and results
+PREVIEW_SMOKE_TEST_DIR=/path/to/some/videos cargo run --example preview_smoke_test --manifest-path src-tauri/Cargo.toml
 ```
 
 ## Architecture
@@ -187,6 +197,15 @@ PROJECT_JSON_PATH=/path/to/project.json cargo run --example roundtrip_smoke_test
 - **Thumbnails**: `src-tauri/src/thumbnails.rs` grabs a poster frame ~2s in
   (falling back to frame 0 for very short clips) and caches it in the app
   data directory, keyed by content hash.
+- **Preview player** (`src/components/PreviewPane.tsx`,
+  `src-tauri/src/preview.rs`): videos load through Tauri's asset protocol
+  (which supports range requests, so seeking works). Access is granted at
+  runtime for exactly the project's video files on import/open - not
+  folders, nothing else. If the original won't play, `prepare_preview`
+  makes a 720p H.264/AAC MP4 (first video + audio stream, `+faststart`)
+  into the app data `previews/` folder by content hash, emitting
+  `preview-progress`; a per-hash lock stops duplicate FFmpeg runs, and
+  previews can only be made of files the project granted.
 - **Commands**: `src-tauri/src/commands.rs` exposes `import_folder`,
   `save_project`, `load_project`, and `get_supported_extensions`
   (extension list centralized in `src-tauri/src/extensions.rs`). A bad file
@@ -232,9 +251,9 @@ PROJECT_JSON_PATH=/path/to/project.json cargo run --example roundtrip_smoke_test
 
 ## Roadmap
 
-A proposed plan, not a commitment - items marked **(decide)** need a call
-before work starts. The data model already reserves fields for steps 2-3
-(`include`, `deviceNicknameId`, `manualOverrides`, `inOutRanges`).
+**Where things stand:** steps 1 and 2 are built. Step 3 (trimming) is
+next. Items marked **(decide)** need a call before work starts. The data
+model already has the fields step 3 needs (`Clip.inOutRanges`).
 
 ### Step 1 - Import & metadata (done)
 
@@ -242,34 +261,37 @@ before work starts. The data model already reserves fields for steps 2-3
 - [x] Batch ExifTool metadata extraction with a central tag mapping;
       full raw metadata kept per file
 - [x] Cached poster-frame thumbnails via FFmpeg, keyed by content hash
-- [x] Versioned project file (schema v1); save, save as, open
-- [x] Per-file error reporting; import progress indicator
+- [x] Versioned project file with upgrades from older versions (now v3)
+- [x] Per-file error reporting; import progress
 - [x] ExifTool and FFmpeg bundled as sidecars (incl. Windows `exiftool_files`)
 
-### Step 2 - Culling & organizing
+### Step 2 - Culling & organizing (done)
 
-- [x] Clip grid sorted by capture time and grouped by day, replacing the table
-- [x] Keep/reject (`include`) with keyboard shortcuts for fast culling;
-      All/Kept/Rejected filter and kept-duration total
-- [ ] Clip preview player. Needs the asset-protocol scope widened from the
-      thumbnail cache to source video folders **(decide: scope approach)**
-- [x] Device nicknames ("Drone", "Sam's phone"): devices detected from
-      make/model, renamable, plus hand-added devices for telling identical
-      phones apart; device filter and 0–9 shortcuts. Schema v2, with v1
-      files upgraded on open
-- [x] Manual date fixes: per-device clock offset (schema v3) and per-clip
-      hand-set date & time. Device fixes are the device reassignment above
-- [x] Unsaved-changes tracking and a prompt before import, open or closing
-      the window discards them
+- [x] Clip grid sorted by capture time and grouped by day
+- [x] Keep/reject with keyboard shortcuts; All/Kept/Rejected filter and
+      kept running time
+- [x] Device nicknames: devices detected from make/model (Apple, Android,
+      XMP, DJI Encoder fallback), renamable, hand-added devices to split
+      identical phones, device filter and 0–9 shortcuts (schema v2)
+- [x] Date fixes: per-device clock offset (schema v3) and per-clip hand-set
+      date & time; device fixes via reassignment
+- [x] Preview player: plays originals, falls back to cached 720p preview
+      copies for formats the system can't play; access limited to the
+      project's own files
 - [x] Desktop app shell: native File/Edit/Help menus with Open Recent,
-      keyboard-shortcuts dialog, status bar, fixed toolbar with only the
-      grid scrolling, no browser right-click menu, metadata viewer
+      shortcuts dialog, status bar, fixed toolbar, metadata viewer,
+      unsaved-changes prompts, no browser right-click menu
 
-### Step 3 - Trimming
+### Step 3 - Trimming (next)
 
-- [ ] Set in/out points in the player; several ranges per clip
-- [ ] Smooth scrubbing for 4K/HEVC/drone footage, likely via low-res proxy
-      files generated in the background **(decide: proxies or not)**
+- [ ] Set in/out points in the preview player (e.g. <kbd>I</kbd>/<kbd>O</kbd>
+      at the playhead); several ranges per clip; kept running time follows
+      the trimmed ranges (already computed from `inOutRanges`)
+- [ ] Show trimmed ranges on the card/player timeline; reset to full clip
+- [ ] Smooth scrubbing for 4K/HEVC footage: preview copies are currently
+      made on demand only when the original won't play. **(decide)**
+      whether to make them for every clip in the background after import
+      (faster, smoother scrubbing; costs disk space and CPU)
 
 ### Step 4 - Export
 
@@ -278,22 +300,36 @@ before work starts. The data model already reserves fields for steps 2-3
 - [ ] Output shape **(decide)**: one movie, one file per day, and/or an
       edit list for another editor
 
-### Cross-cutting / known issues
+### Open decisions
+
+- **Linux video playback (decide):** WebKitGTK won't play video from
+  Tauri's `asset://` scheme (confirmed: the same file plays in WebKitGTK
+  over plain HTTP but not through `asset://`). The fix is a small media
+  server on 127.0.0.1, with a random per-session token, serving only the
+  project's files. Windows (WebView2) and macOS (WKWebView) shouldn't need
+  it. Worth doing only if Linux matters.
+- **Unused fields (decide):** `ManualOverrides.make`/`model` from the
+  original data model are never set - moving a clip to another device does
+  that job. Remove them at the next schema bump, or keep them for a use?
+- **Generated types (decide):** TS and Rust types are synced by hand;
+  generating the TS side from Rust (ts-rs or specta) would add a dependency.
+
+### Known issues
 
 - Current DJI drones/cameras store their model only in an embedded
   telemetry stream, which ExifTool reads only with `-ee` (slow: it walks
   every frame) and version 13.05+. Until a fast way to read just the first
-  sample is in place, DJI devices rely on the Encoder-tag fallback or a
-  manual rename/reassign.
-
+  sample exists, DJI devices rely on the Encoder-tag fallback or a manual
+  rename/reassign.
+- The preview copy cache (`previews/` in the app data folder) is never
+  cleaned up; a large trip can use a few GB. Needs a "clear cache" command
+  or size limit.
 - Add a folder to an existing project, or re-import, matching files by hash
   so culling decisions survive and moved files are found again.
-- Thumbnails live in a per-machine cache, so a project opened on another
-  computer shows none; regenerate missing ones on open.
+- Thumbnails and preview copies live in a per-machine cache, so a project
+  opened on another computer shows none until they're regenerated.
 - Import fingerprints and thumbnails files one at a time; parallelize
   thumbnail extraction and add a cancel button for large folders.
 - macOS/Linux still rely on the system's Perl for ExifTool; bundle a
   self-contained build before distributing.
 - CSP is disabled (`security.csp: null`); tighten before shipping.
-- TS and Rust types are synced by hand; consider generating the TS side
-  from Rust (e.g. ts-rs or specta) **(decide: worth the dependency?)**
