@@ -584,3 +584,88 @@ button.toggle[aria-pressed="true"] {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* ---- Trimming ---- */
+.trim-bar {
+  position: relative;
+  height: 22px;
+  margin-top: 0.5rem;
+  background: repeating-linear-gradient(-45deg, #8884, #8884 4px, #8882 4px, #8882 8px);
+  border-radius: 4px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.trim-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+  opacity: 0.85;
+  border-radius: 3px;
+}
+.trim-handle {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 8px;
+  background: #fff;
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  cursor: ew-resize;
+  box-sizing: border-box;
+}
+.trim-handle.start {
+  left: -4px;
+}
+.trim-handle.end {
+  right: -4px;
+}
+.trim-playhead {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--reject);
+  pointer-events: none;
+}
+.trim-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+  font-size: 0.85em;
+}
+.trim-time {
+  font-variant-numeric: tabular-nums;
+}
+.trim-buttons {
+  display: flex;
+  gap: 0.3rem;
+}
+.preview-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.75rem;
+  justify-content: flex-end;
+}
+.preview-options label {
+  white-space: nowrap;
+}
+.card-trim-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(0, 0, 0, 0.55);
+}
+.card-trim-strip span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+}

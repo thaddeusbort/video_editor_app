@@ -29,6 +29,7 @@ fn main() {
                         s.path.clone(),
                         s.hash.clone(),
                         s.duration_seconds,
+                        Some(true),
                     )
                     .await;
                     println!("{} -> {:?} ({:.1}s)", s.filename, result, started.elapsed().as_secs_f32());
@@ -37,12 +38,12 @@ fn main() {
                 let s = &outcome.project.source_files[0];
                 let started = std::time::Instant::now();
                 let again = video_editor_app_lib::commands::prepare_preview(
-                    handle.clone(), handle.state(), s.path.clone(), s.hash.clone(), s.duration_seconds,
+                    handle.clone(), handle.state(), s.path.clone(), s.hash.clone(), s.duration_seconds, None,
                 ).await;
                 println!("cached again -> ok={} ({:.3}s)", again.is_ok(), started.elapsed().as_secs_f32());
                 // A file outside the project is refused.
                 let outside = video_editor_app_lib::commands::prepare_preview(
-                    handle.clone(), handle.state(), "/etc/hostname".into(), "0123456789abcdef".into(), None,
+                    handle.clone(), handle.state(), "/etc/hostname".into(), "0123456789abcdef".into(), None, None,
                 ).await;
                 println!("outside project -> {outside:?}");
                 handle.exit(0);

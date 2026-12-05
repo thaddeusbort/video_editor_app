@@ -1,6 +1,7 @@
 import { formatDuration } from "../lib/format";
 import { modKeyLabel } from "../lib/menu";
 import type { CullStats } from "../lib/culling";
+import type { BackgroundStatus } from "../lib/previews";
 import type { ImportPhase, ImportProgress } from "../types/project";
 
 const PHASE_LABELS: Record<ImportPhase, string> = {
@@ -24,6 +25,10 @@ interface Props {
   problemCount: number;
   onShowProblems: () => void;
   onShowShortcuts: () => void;
+  /** Background preview copies; null when no project is open. */
+  background: BackgroundStatus | null;
+  backgroundPaused: boolean;
+  onToggleBackgroundPaused: () => void;
 }
 
 /** Bottom status bar: project, culling totals, background work, help. */
@@ -47,6 +52,16 @@ export default function StatusBar(p: Props) {
       <span className="status-spacer" />
 
       {p.importing && <ImportStatus progress={p.importing.progress} />}
+      {!p.importing && p.background?.active && (
+        <span className="status-progress" title="Smooth 720p copies for playback and trimming">
+          Preview copies {p.background.done} of {p.background.total}
+          {p.backgroundPaused ? " (paused)" : "…"}{" "}
+          <progress value={p.background.done} max={p.background.total} />{" "}
+          <button className="status-link" onClick={p.onToggleBackgroundPaused}>
+            {p.backgroundPaused ? "Resume" : "Pause"}
+          </button>
+        </span>
+      )}
       {!p.importing && p.busyLabel && <span>{p.busyLabel}…</span>}
       {p.problemCount > 0 && (
         <button className="status-link warn" onClick={p.onShowProblems}>

@@ -55,6 +55,7 @@ export function preparePreview(
   path: string,
   hash: string,
   durationSeconds: number | null,
+  background = false,
 ): Promise<string> {
-  return invoke("prepare_preview", { path, hash, durationSeconds });
+  return invoke("prepare_preview", { path, hash, durationSeconds, background });
 }

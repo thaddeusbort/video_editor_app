@@ -143,10 +143,22 @@ replaces <kbd>Ctrl</kbd>.
 
 **Preview:** the pane to the right of the grid plays the selected clip
 (<kbd>P</kbd> play/pause, <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> jump
-5 s, <kbd>V</kbd> show/hide, optional Autoplay). It plays the original
-file when it can; formats the system can't play (often HEVC on Windows,
-AVI, MTS) get a 720p preview copy made by FFmpeg the first time, with
-progress shown, and reused after that.
+5 s, <kbd>V</kbd> show/hide). After an import or open, smooth 720p preview
+copies of every clip are made in the background (progress and Pause in the
+status bar); the player uses them once ready, unless **Original quality**
+is ticked. Formats the system can't play at all (often HEVC on Windows,
+AVI, MTS) get their copy made right away when selected.
+
+**Trimming:** the bar under the player shows the clip's kept parts in
+colour and cut-out parts striped. At the playhead, <kbd>I</kbd> keeps from
+here, <kbd>O</kbd> keeps until here, <kbd>S</kbd> splits the part in two
+and <kbd>Delete</kbd> cuts out the part under the playhead - so removing
+the middle of a clip is: split at its start, split at its end, Delete
+inside it. Drag a kept part's edges to fine-tune; click the bar to seek;
+**Reset** keeps the whole clip again. With **Skip cut parts** on, playback
+jumps over cut-out parts and stops after the last kept part. Cards show
+the kept length (✂) and a strip of the kept parts; the status bar shows
+the kept running time against all footage.
 
 **Metadata viewer:** **Metadata…** in the details bar (or <kbd>M</kbd>)
 lists every tag ExifTool reported for the selected clip, with a filter and
@@ -197,6 +209,15 @@ PREVIEW_SMOKE_TEST_DIR=/path/to/some/videos cargo run --example preview_smoke_te
 - **Thumbnails**: `src-tauri/src/thumbnails.rs` grabs a poster frame ~2s in
   (falling back to frame 0 for very short clips) and caches it in the app
   data directory, keyed by content hash.
+- **Trimming** (`src/lib/trim.ts`): kept parts are `Clip.inOutRanges`
+  (sorted, non-overlapping, seconds into the source file). I/O/split/cut
+  and edge dragging are pure functions that never leave slivers shorter
+  than 0.1 s or remove the last part. Times line up between originals and
+  preview copies, which keep the source's timeline.
+- **Background preview copies** (`src/lib/previews.ts`): after import or
+  open, every clip gets a preview copy, one at a time in timeline order,
+  with FFmpeg limited to 2 threads so the app stays responsive. Restarts
+  only when the set of files changes; pausable.
 - **Preview player** (`src/components/PreviewPane.tsx`,
   `src-tauri/src/preview.rs`): videos load through Tauri's asset protocol
   (which supports range requests, so seeking works). Access is granted at
@@ -251,9 +272,9 @@ PREVIEW_SMOKE_TEST_DIR=/path/to/some/videos cargo run --example preview_smoke_te
 
 ## Roadmap
 
-**Where things stand:** steps 1 and 2 are built. Step 3 (trimming) is
-next. Items marked **(decide)** need a call before work starts. The data
-model already has the fields step 3 needs (`Clip.inOutRanges`).
+**Where things stand:** steps 1-3 (import, culling, trimming) are built.
+Step 4 (export) is next, once its output format is decided. Items marked
+**(decide)** need a call before work starts.
 
 ### Step 1 - Import & metadata (done)
 
@@ -282,37 +303,40 @@ model already has the fields step 3 needs (`Clip.inOutRanges`).
       shortcuts dialog, status bar, fixed toolbar, metadata viewer,
       unsaved-changes prompts, no browser right-click menu
 
-### Step 3 - Trimming (next)
+### Step 3 - Trimming (done)
 
-- [ ] Set in/out points in the preview player (e.g. <kbd>I</kbd>/<kbd>O</kbd>
-      at the playhead); several ranges per clip; kept running time follows
-      the trimmed ranges (already computed from `inOutRanges`)
-- [ ] Show trimmed ranges on the card/player timeline; reset to full clip
-- [ ] Smooth scrubbing for 4K/HEVC footage: preview copies are currently
-      made on demand only when the original won't play. **(decide)**
-      whether to make them for every clip in the background after import
-      (faster, smoother scrubbing; costs disk space and CPU)
+- [x] In/out points at the playhead (<kbd>I</kbd>/<kbd>O</kbd>), split
+      (<kbd>S</kbd>) and cut out (<kbd>Delete</kbd>) for several kept parts
+      per clip; draggable edges; reset
+- [x] Trim timeline in the player, kept-part strip and ✂ length on cards;
+      kept running time follows trims
+- [x] Playback that skips cut-out parts
+- [x] Background preview copies of every clip for smooth playback and
+      scrubbing (pausable), used unless "Original quality" is on
 
-### Step 4 - Export
+### Step 4 - Export (next, format to be decided)
 
-- [ ] Render the included ranges in capture order with FFmpeg: stream copy
-      when codecs match, re-encode otherwise, with progress events
-- [ ] Output shape **(decide)**: one movie, one file per day, and/or an
-      edit list for another editor
+- [ ] Render the kept parts of kept clips in capture order with FFmpeg:
+      stream copy when codecs match, re-encode otherwise, with progress
+- [ ] Output shape **(decide, not needed yet)**: one movie, one file per
+      day, and/or an edit list for another editor
+
+### Decisions made
+
+- Linux video playback: not needed (WebKitGTK won't play video from
+  `asset://`; Windows and macOS are unaffected).
+- Background preview copies: yes (done).
+- `ManualOverrides.make`/`model`: kept for now, though unused - moving a
+  clip to another device does that job.
 
 ### Open decisions
 
-- **Linux video playback (decide):** WebKitGTK won't play video from
-  Tauri's `asset://` scheme (confirmed: the same file plays in WebKitGTK
-  over plain HTTP but not through `asset://`). The fix is a small media
-  server on 127.0.0.1, with a random per-session token, serving only the
-  project's files. Windows (WebView2) and macOS (WKWebView) shouldn't need
-  it. Worth doing only if Linux matters.
-- **Unused fields (decide):** `ManualOverrides.make`/`model` from the
-  original data model are never set - moving a clip to another device does
-  that job. Remove them at the next schema bump, or keep them for a use?
-- **Generated types (decide):** TS and Rust types are synced by hand;
-  generating the TS side from Rust (ts-rs or specta) would add a dependency.
+- **Export format** - see step 4.
+- **Generated types:** TS and Rust types are synced by hand; generating the
+  TS side from Rust (ts-rs or specta) would add a dependency.
+- **Undo:** edits are immutable project snapshots, so Ctrl+Z/Ctrl+Y over
+  culling, devices, dates and trims would be cheap to add; text fields
+  need their own undo kept intact.
 
 ### Known issues
 
@@ -322,8 +346,8 @@ model already has the fields step 3 needs (`Clip.inOutRanges`).
   sample exists, DJI devices rely on the Encoder-tag fallback or a manual
   rename/reassign.
 - The preview copy cache (`previews/` in the app data folder) is never
-  cleaned up; a large trip can use a few GB. Needs a "clear cache" command
-  or size limit.
+  cleaned up, and copies are now made for every clip: a large trip can use
+  a few GB. Needs a "clear cache" command or size limit.
 - Add a folder to an existing project, or re-import, matching files by hash
   so culling decisions survive and moved files are found again.
 - Thumbnails and preview copies live in a per-machine cache, so a project

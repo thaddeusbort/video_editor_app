@@ -30,6 +30,15 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     ],
   },
   {
+    title: "Trimming (at the playhead)",
+    rows: [
+      { combos: [["I"]], action: "Keep from here (trim the start)" },
+      { combos: [["O"]], action: "Keep until here (trim the end)" },
+      { combos: [["S"]], action: "Split into two parts" },
+      { combos: [["Delete"], ["Backspace"]], action: "Cut out the part under the playhead" },
+    ],
+  },
+  {
     title: "Devices & dates",
     rows: [
       { combos: [["1"], ["9"]], join: "–", action: "Move clip to that device (numbered in Devices), then next" },

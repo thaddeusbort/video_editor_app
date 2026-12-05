@@ -81,12 +81,15 @@ test("setClipInclude changes only the target clip and returns a new project", ()
   assert.equal(setClipInclude(after, "c1", false), after, "no-op returns the same project");
 });
 
-test("cullStats totals kept clips by their in/out ranges", () => {
+test("cullStats: kept parts of kept clips vs the full length of all footage", () => {
   let p = project([
     { name: "a.mp4", capturedAt: null, seconds: 30 },
     { name: "b.mp4", capturedAt: null, seconds: 90 },
     { name: "c.mp4", capturedAt: null, seconds: 0 },
   ]);
   p = setClipInclude(p, "c1", false);
-  assert.deepEqual(cullStats(p.clips), { total: 3, kept: 2, totalSeconds: 120, keptSeconds: 30 });
+  assert.deepEqual(cullStats(p), { total: 3, kept: 2, totalSeconds: 120, keptSeconds: 30 });
+  // Trimming the kept 30 s clip to 10 s lowers the kept figure, not the total.
+  p = { ...p, clips: p.clips.map((c) => (c.id === "c0" ? { ...c, inOutRanges: [{ startSeconds: 5, endSeconds: 15 }] } : c)) };
+  assert.deepEqual(cullStats(p), { total: 3, kept: 2, totalSeconds: 120, keptSeconds: 10 });
 });

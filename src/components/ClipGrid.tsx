@@ -7,6 +7,7 @@ import {
   type TimelineDay,
   type TimelineItem,
 } from "../lib/timeline";
+import { isTrimmed, keptSeconds, normalizeRanges } from "../lib/trim";
 import type { Device } from "../types/project";
 
 interface Props {
@@ -93,6 +94,9 @@ function ClipCard({
   cardRef: (el: HTMLDivElement | null) => void;
 }) {
   const { clip, source, captured, origin } = item;
+  const duration = source.durationSeconds;
+  const kept =
+    duration && isTrimmed(clip.inOutRanges, duration) ? normalizeRanges(clip.inOutRanges, duration) : null;
   const adjusted =
     origin === "manual"
       ? "Date and time set by hand"
@@ -124,7 +128,22 @@ function ClipCard({
           {origin === "manual" ? " ✎" : origin === "shifted" ? " ±" : ""}
         </span>
         {source.gps && <span className="clip-overlay top-right">GPS</span>}
-        <span className="clip-overlay bottom-right">{formatDuration(source.durationSeconds)}</span>
+        <span className="clip-overlay bottom-right" title={kept ? "Kept length after trimming" : undefined}>
+          {kept ? `✂ ${formatDuration(keptSeconds(kept))}` : formatDuration(duration)}
+        </span>
+        {kept && duration && (
+          <div className="card-trim-strip" aria-hidden>
+            {kept.map((r, i) => (
+              <span
+                key={i}
+                style={{
+                  left: `${(r.startSeconds / duration) * 100}%`,
+                  width: `${((r.endSeconds - r.startSeconds) / duration) * 100}%`,
+                }}
+              />
+            ))}
+          </div>
+        )}
         {!clip.include && <span className="clip-rejected-badge">Rejected</span>}
       </div>
       <div className="clip-info">

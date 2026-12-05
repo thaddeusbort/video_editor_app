@@ -71,19 +71,27 @@ pub fn is_valid_hash(hash: &str) -> bool {
 /// FFmpeg arguments for a preview copy: first video and (if any) audio
 /// stream only - drones add telemetry streams an MP4 can't hold - scaled
 /// to at most 720 lines, 8-bit H.264 + AAC, with the index at the front so
-/// playback can start before the whole file is read.
-pub fn ffmpeg_args(input: &Path, output: &Path) -> Vec<String> {
+/// playback can start before the whole file is read. `background` limits
+/// decoding and encoding to two threads each, so copies made in the
+/// background don't starve the app or a preview the user is waiting for.
+pub fn ffmpeg_args(input: &Path, output: &Path, background: bool) -> Vec<String> {
+    let threads: &[&str] = if background { &["-threads", "2"] } else { &[] };
     [
-        "-y", "-hide_banner", "-nostats", "-progress", "pipe:1",
-        "-i", &input.to_string_lossy(),
+        &["-y", "-hide_banner", "-nostats", "-progress", "pipe:1"][..],
+        threads,
+        &["-i", &input.to_string_lossy()],
+        threads,
+    ]
+    .concat()
+    .into_iter()
+    .chain([
         "-map", "0:v:0", "-map", "0:a:0?",
         "-vf", "scale=-2:'min(720,ih)'",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k", "-ac", "2",
         "-movflags", "+faststart", "-f", "mp4",
         &output.to_string_lossy(),
-    ]
-    .iter()
+    ])
     .map(|s| s.to_string())
     .collect()
 }
@@ -96,6 +104,7 @@ pub async fn prepare<R: Runtime>(
     video_path: &str,
     hash: &str,
     duration_seconds: Option<f64>,
+    background: bool,
 ) -> Result<PathBuf, String> {
     if !is_valid_hash(hash) {
         return Err("invalid content hash".into());
@@ -127,7 +136,7 @@ pub async fn prepare<R: Runtime>(
         .shell()
         .sidecar("ffmpeg")
         .map_err(|e| format!("failed to prepare ffmpeg sidecar: {e}"))?
-        .args(ffmpeg_args(Path::new(video_path), &partial))
+        .args(ffmpeg_args(Path::new(video_path), &partial, background))
         .spawn()
         .map_err(|e| format!("failed to run ffmpeg: {e}"))?;
 
@@ -203,8 +212,17 @@ mod tests {
 
     #[test]
     fn ffmpeg_args_keep_paths_as_single_arguments() {
-        let args = ffmpeg_args(Path::new("/v/My Trip/clip 1.mov"), Path::new("/c/abc.partial.mp4"));
+        let args = ffmpeg_args(Path::new("/v/My Trip/clip 1.mov"), Path::new("/c/abc.partial.mp4"), false);
         assert!(args.contains(&"/v/My Trip/clip 1.mov".to_string()));
         assert_eq!(args.last().map(String::as_str), Some("/c/abc.partial.mp4"));
+        assert!(!args.contains(&"-threads".to_string()));
+    }
+
+    #[test]
+    fn background_copies_limit_threads_for_decoding_and_encoding() {
+        let args = ffmpeg_args(Path::new("/v/a.mov"), Path::new("/c/a.mp4"), true);
+        let input = args.iter().position(|a| a == "-i").unwrap();
+        assert_eq!(&args[input - 2..input], ["-threads", "2"], "decoder threads before -i");
+        assert_eq!(&args[input + 2..input + 4], ["-threads", "2"], "encoder threads after the input"); 
     }
 }

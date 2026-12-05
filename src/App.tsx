@@ -41,7 +41,9 @@ import ClipGrid, { deviceOptionLabel } from "./components/ClipGrid";
 import ClipDetailsBar, { detailsBarKey } from "./components/ClipDetailsBar";
 import DevicesPanel from "./components/DevicesPanel";
 import MetadataModal from "./components/MetadataModal";
-import PreviewPane from "./components/PreviewPane";
+import PreviewPane, { type PlayerPrefs } from "./components/PreviewPane";
+import { useBackgroundPreviews, type PreviewJob } from "./lib/previews";
+import { applyTrimAction, setClipRanges, type TrimAction } from "./lib/trim";
 import Modal, { isModalOpen } from "./components/Modal";
 import ShortcutsModal from "./components/ShortcutsModal";
 import StatusBar from "./components/StatusBar";
@@ -109,10 +111,19 @@ export default function App() {
   const [modal, setModal] = useState<ModalName>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(() => loadPref("preview.visible", true));
-  const [autoplay, setAutoplay] = useState(() => loadPref("preview.autoplay", false));
+  const [playerPrefs, setPlayerPrefs] = useState<PlayerPrefs>(() => ({
+    autoplay: loadPref("preview.autoplay", false),
+    skipCuts: loadPref("preview.skipCuts", true),
+    originalQuality: loadPref("preview.originalQuality", false),
+  }));
+  const [backgroundPaused, setBackgroundPaused] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   useEffect(() => savePref("preview.visible", showPreview), [showPreview]);
-  useEffect(() => savePref("preview.autoplay", autoplay), [autoplay]);
+  useEffect(() => {
+    savePref("preview.autoplay", playerPrefs.autoplay);
+    savePref("preview.skipCuts", playerPrefs.skipCuts);
+    savePref("preview.originalQuality", playerPrefs.originalQuality);
+  }, [playerPrefs]);
 
   const timeline = useMemo(() => (project ? buildTimeline(project) : []), [project]);
   const visibleDays = useMemo(
@@ -123,7 +134,10 @@ export default function App() {
     () => visibleDays.flatMap((d) => d.items.map((i) => i.clip.id)),
     [visibleDays],
   );
-  const stats = useMemo(() => cullStats(project?.clips ?? []), [project]);
+  const stats = useMemo(
+    () => cullStats(project ?? { clips: [], sourceFiles: [] }),
+    [project],
+  );
   const deviceCounts = useMemo(
     () => (project ? countClipsByDevice(project) : new Map()),
     [project],
@@ -134,6 +148,20 @@ export default function App() {
     [timeline, selectedClipId],
   );
   const dateInputRef = useRef<HTMLInputElement>(null);
+
+  // Preview copies for every clip, made in the background in timeline order.
+  const previewJobs = useMemo<PreviewJob[]>(
+    () =>
+      timeline.flatMap((d) =>
+        d.items.map((i) => ({
+          path: i.source.path,
+          hash: i.source.hash,
+          durationSeconds: i.source.durationSeconds,
+        })),
+      ),
+    [timeline],
+  );
+  const backgroundPreviews = useBackgroundPreviews(previewJobs, backgroundPaused);
   const projectName = project ? (projectPath ? baseName(projectPath) : "Untitled") : null;
 
   // If the selected clip is no longer visible (new project, filter change),
@@ -396,6 +424,17 @@ export default function App() {
   const assignDevice = (clipId: string, deviceId: string | null, advance = false) =>
     editClip(clipId, (p) => assignClipDevice(p, clipId, deviceId), advance);
 
+  /** Trims the clip at the preview player's playhead. */
+  function trimSelected(action: TrimAction) {
+    const video = videoRef.current;
+    if (!selectedItem || !video) return;
+    const duration = selectedItem.source.durationSeconds ?? video.duration;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    const clipId = selectedItem.clip.id;
+    const ranges = applyTrimAction(action, selectedItem.clip.inOutRanges, video.currentTime, duration);
+    editClip(clipId, (p) => setClipRanges(p, clipId, ranges), false);
+  }
+
   const setCapturedAt = (clipId: string, iso: string | null) =>
     editClip(clipId, (p) => setClipCapturedAt(p, clipId, iso), false);
 
@@ -479,6 +518,22 @@ export default function App() {
       case "t":
       case "T":
         dateInputRef.current?.focus(); // edit the selected clip's date & time
+        break;
+      case "i":
+      case "I":
+        trimSelected("in");
+        break;
+      case "o":
+      case "O":
+        trimSelected("out");
+        break;
+      case "s":
+      case "S":
+        trimSelected("split");
+        break;
+      case "Delete":
+      case "Backspace":
+        trimSelected("remove");
         break;
       case "m":
       case "M":
@@ -605,10 +660,14 @@ export default function App() {
           <aside className="preview-pane" aria-label="Preview">
             {selectedItem ? (
               <PreviewPane
-                key={selectedItem.clip.id}
+                key={`${selectedItem.clip.id}|${playerPrefs.originalQuality}`}
                 item={selectedItem}
-                autoplay={autoplay}
-                onAutoplayChange={setAutoplay}
+                prefs={playerPrefs}
+                onPrefsChange={setPlayerPrefs}
+                onSetRanges={(ranges) => {
+                  const clipId = selectedItem.clip.id;
+                  editClip(clipId, (p) => setClipRanges(p, clipId, ranges), false);
+                }}
                 videoRef={videoRef}
               />
             ) : (
@@ -638,6 +697,9 @@ export default function App() {
         problemCount={importErrors.length}
         onShowProblems={() => setModal("problems")}
         onShowShortcuts={() => setModal("shortcuts")}
+        background={project ? backgroundPreviews : null}
+        backgroundPaused={backgroundPaused}
+        onToggleBackgroundPaused={() => setBackgroundPaused((p) => !p)}
       />
 
       {modal === "shortcuts" && <ShortcutsModal onClose={closeModal} />}

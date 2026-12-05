@@ -19,28 +19,30 @@ export function setClipInclude(project: Project, clipId: string, include: boolea
 export interface CullStats {
   total: number;
   kept: number;
-  /** Seconds across all clips' in/out ranges. */
+  /** All footage: each clip's full source length. */
   totalSeconds: number;
-  /** Seconds across kept clips' in/out ranges - the length of the final cut. */
+  /** Kept clips' kept parts (in/out ranges) - the length of the final cut. */
   keptSeconds: number;
 }
 
 /**
- * Counts clips and sums their in/out ranges. Uses the ranges rather than the
- * source duration so the totals stay right once trimming (step 3) exists.
+ * Counts clips and totals their running time. The total is the full length
+ * of all footage, the kept figure only the kept parts of kept clips, so
+ * together they show how far the trip has been cut down.
  */
-export function cullStats(clips: Clip[]): CullStats {
+export function cullStats(project: Pick<Project, "clips" | "sourceFiles">): CullStats {
+  const durations = new Map(project.sourceFiles.map((s) => [s.id, s.durationSeconds]));
   const stats: CullStats = { total: 0, kept: 0, totalSeconds: 0, keptSeconds: 0 };
-  for (const clip of clips) {
-    const seconds = clip.inOutRanges.reduce(
+  for (const clip of project.clips) {
+    const keptParts = clip.inOutRanges.reduce(
       (sum, r) => sum + Math.max(0, r.endSeconds - r.startSeconds),
       0,
     );
     stats.total += 1;
-    stats.totalSeconds += seconds;
+    stats.totalSeconds += durations.get(clip.sourceFileId) ?? keptParts;
     if (clip.include) {
       stats.kept += 1;
-      stats.keptSeconds += seconds;
+      stats.keptSeconds += keptParts;
     }
   }
   return stats;

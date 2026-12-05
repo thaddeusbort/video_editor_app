@@ -237,8 +237,10 @@ pub async fn prepare_preview(
     path: String,
     hash: String,
     duration_seconds: Option<f64>,
+    background: Option<bool>,
 ) -> Result<String, String> {
-    let out = preview::prepare(&app, &locks, &path, &hash, duration_seconds).await?;
+    let out = preview::prepare(&app, &locks, &path, &hash, duration_seconds, background.unwrap_or(false))
+        .await?;
     Ok(out.to_string_lossy().into_owned())
 }
 
