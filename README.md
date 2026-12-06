@@ -102,7 +102,7 @@ npm run tauri dev
 
 ## Using the app
 
-The window has a menu bar (**File**, **Edit**, **Help**), a fixed toolbar
+The window has a menu bar (**File**, **Edit**, **View**, **Help**), a fixed toolbar
 at the top, the clip grid (the only part that scrolls), a details bar for
 the selected clip and a status bar at the bottom.
 
@@ -135,6 +135,19 @@ the selected clip and a status bar at the bottom.
    start screen. Older project files open normally and are upgraded when
    saved. New, open, import and exit all ask first if there are unsaved
    changes; the window title shows ● while there are.
+
+**Undo/redo:** <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes the last change -
+keep/reject, devices, dates, trims - and <kbd>Ctrl</kbd>+<kbd>Y</kbd> or
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> redoes it (also in
+**Edit**). The clip that changed is selected again and the status bar says
+what was undone. A whole drag of a trim handle, or typing a device name,
+undoes as one step. While typing in a text field, <kbd>Ctrl</kbd>+<kbd>Z</kbd>
+undoes the typing as usual. Undoing back to the last save clears the
+unsaved marker. History starts afresh when a project is opened, imported or
+created, and isn't saved in the project file.
+
+**Full screen:** <kbd>F11</kbd> (<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+<kbd>F</kbd>
+on macOS) or **View › Toggle Full Screen**; <kbd>Esc</kbd> leaves it.
 
 **Keyboard shortcuts:** press <kbd>Ctrl</kbd>+<kbd>/</kbd> (also
 <kbd>Ctrl</kbd>+<kbd>?</kbd>, <kbd>F1</kbd>, or <kbd>?</kbd>), or use
@@ -198,7 +211,7 @@ PREVIEW_SMOKE_TEST_DIR=/path/to/some/videos cargo run --example preview_smoke_te
 
 - **Data model**: `src/types/project.ts` (TypeScript) and
   `src-tauri/src/models.rs` (Rust) define the same versioned schema
-  (`schemaVersion: 1`, centralized as a constant in both files). Keep them
+  (`schemaVersion: 3`, centralized as a constant in both files). Keep them
   in sync by hand when the schema changes.
 - **Tag mapping**: `src-tauri/src/metadata.rs` is the one place that maps
   ExifTool tags to `SourceFile` fields, with the fallback order documented
@@ -252,11 +265,19 @@ PREVIEW_SMOKE_TEST_DIR=/path/to/some/videos cargo run --example preview_smoke_te
   time (`Clip.manualOverrides.capturedAt`), else its metadata time moved by
   its device's `clockOffsetSeconds`. Sorting and day grouping use the
   effective time.
+- **Undo/redo** (`src/lib/history.ts`): every edit already returns a new
+  project object (unchanged parts shared), so history is a stack of earlier
+  project objects with a label and the clip to re-select - no diffing or
+  command objects. Edits with the same key within 1.5 s (a drag, typing a
+  name) merge into one step; history is capped at 200 steps and kept in
+  memory only. "Unsaved" means the current project object isn't the one
+  last saved or opened, so undoing back to it is clean again.
 - **Menu**: `src-tauri/src/menu.rs` builds the native menu and forwards
   clicks to the frontend as a `menu-action` event; `src/lib/menu.ts` maps
-  the same shortcuts on the frontend and drops an action fired twice in a
-  moment (a shortcut can reach both the menu and the page, depending on
-  the platform). The recent-projects list lives in Rust
+  the same shortcuts on the frontend. A shortcut can reach both the menu
+  and the page, depending on the platform, so the frontend drops the
+  second copy of an action that arrives from the *other* source within a
+  moment; quick repeats from one source (tapping Ctrl+Z) all count. The recent-projects list lives in Rust
   (`src-tauri/src/recent.rs`, saved as `recent-projects.json` in the app
   config directory), which rebuilds the Open Recent submenu when it changes.
 - **Device detection**: make/model come from `QuickTime:Make/Model`
@@ -299,9 +320,10 @@ Step 4 (export) is next, once its output format is decided. Items marked
 - [x] Preview player: plays originals, falls back to cached 720p preview
       copies for formats the system can't play; access limited to the
       project's own files
-- [x] Desktop app shell: native File/Edit/Help menus with Open Recent,
+- [x] Desktop app shell: native File/Edit/View/Help menus with Open Recent,
       shortcuts dialog, status bar, fixed toolbar, metadata viewer,
-      unsaved-changes prompts, no browser right-click menu
+      unsaved-changes prompts, no browser right-click menu, full screen
+- [x] Undo/redo for all project edits (in memory, per session)
 
 ### Step 3 - Trimming (done)
 
@@ -334,9 +356,6 @@ Step 4 (export) is next, once its output format is decided. Items marked
 - **Export format** - see step 4.
 - **Generated types:** TS and Rust types are synced by hand; generating the
   TS side from Rust (ts-rs or specta) would add a dependency.
-- **Undo:** edits are immutable project snapshots, so Ctrl+Z/Ctrl+Y over
-  culling, devices, dates and trims would be cheap to add; text fields
-  need their own undo kept intact.
 
 ### Known issues
 

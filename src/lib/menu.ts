@@ -2,7 +2,7 @@
 // the keyboard. Menu clicks arrive as MENU_EVENT; shortcuts are matched
 // here. A shortcut can reach the native menu, the webview, or both,
 // depending on the platform, so the app runs every action through a
-// de-duplicator that ignores an identical action fired twice in a moment.
+// de-duplicator that drops the second copy of such a pair.
 //
 // No runtime imports, so this module can run under `node --test` as-is.
 
@@ -18,6 +18,9 @@ export type ActionId =
   | "saveAs"
   | "import"
   | "exit"
+  | "undo"
+  | "redo"
+  | "fullscreen"
   | "shortcuts"
   | "about";
 
@@ -45,6 +48,9 @@ export interface KeyLike {
 export function shortcutAction(e: KeyLike, typing: boolean): ActionId | null {
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === "F1") return "shortcuts";
+  // F11 everywhere; Ctrl+Cmd+F is the macOS convention.
+  if (e.key === "F11" && !mod && !e.altKey) return "fullscreen";
+  if (e.ctrlKey && e.metaKey && !e.altKey && e.key.toLowerCase() === "f") return "fullscreen";
   if (!mod) {
     return !typing && !e.altKey && e.key === "?" ? "shortcuts" : null;
   }
@@ -52,8 +58,16 @@ export function shortcutAction(e: KeyLike, typing: boolean): ActionId | null {
   const key = e.key.toLowerCase();
   // Ctrl+/ and Ctrl+? (Shift+/ on most layouts) both open the shortcuts.
   if (key === "/" || key === "?") return "shortcuts";
-  if (e.shiftKey) return key === "s" ? "saveAs" : null;
+  if (e.shiftKey) {
+    if (key === "s") return "saveAs";
+    if (key === "z") return "redo"; // Ctrl+Shift+Z / Cmd+Shift+Z
+    return null;
+  }
   switch (key) {
+    case "z":
+      return "undo";
+    case "y":
+      return "redo"; // the Windows convention
     case "n":
       return "new";
     case "o":
@@ -69,17 +83,26 @@ export function shortcutAction(e: KeyLike, typing: boolean): ActionId | null {
   }
 }
 
+/** Where an action came from. */
+export type ActionSource = "menu" | "key";
+
 /**
- * Returns a function that says whether an action should run: false for a
- * repeat of the same action (and path) within `windowMs`.
+ * Returns a function that says whether an action should run. It drops the
+ * second half of a pair: the same action (and path) from the other source
+ * within `windowMs`, i.e. one key press seen by both the native menu and
+ * the webview. Repeats from the same source always run, so tapping Ctrl+Z
+ * quickly undoes several steps.
  */
 export function createActionDeduper(windowMs = 250, now: () => number = Date.now) {
-  let last: { key: string; at: number } | null = null;
-  return (a: MenuAction): boolean => {
+  let last: { key: string; source: ActionSource; at: number; paired: boolean } | null = null;
+  return (a: MenuAction, source: ActionSource): boolean => {
     const key = `${a.action}|${a.path ?? ""}`;
     const t = now();
-    if (last && last.key === key && t - last.at < windowMs) return false;
-    last = { key, at: t };
+    if (last && !last.paired && last.key === key && last.source !== source && t - last.at < windowMs) {
+      last.paired = true;
+      return false;
+    }
+    last = { key, source, at: t, paired: false };
     return true;
   };
 }

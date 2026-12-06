@@ -388,6 +388,9 @@ body {
 .status-dirty {
   color: var(--accent);
 }
+.status-notice {
+  font-weight: 600;
+}
 .status-progress progress {
   width: 140px;
   vertical-align: middle;

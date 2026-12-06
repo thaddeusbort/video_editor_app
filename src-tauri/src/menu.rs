@@ -1,4 +1,4 @@
-//! The native application menu (File / Edit / Help).
+//! The native application menu (File / Edit / View / Help).
 //!
 //! Menu clicks are forwarded to the frontend as a `menu-action` event, since
 //! that's where the project and its unsaved-changes state live. The frontend
@@ -76,13 +76,25 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
     }
     let file = file.build()?;
 
-    // Text editing commands; on macOS these are also what makes Cmd+C/V
-    // work inside text fields at all.
+    // Undo/Redo are the app's own (project edits); inside a text field the
+    // frontend passes them on to the field instead. Redo is Ctrl+Y on
+    // Windows/Linux and Cmd+Shift+Z on macOS; the frontend accepts both.
+    let redo_accel = if is_mac { "CmdOrCtrl+Shift+Z" } else { "Ctrl+Y" };
+    // Cut/copy/paste: on macOS these are also what makes Cmd+C/V work
+    // inside text fields at all.
     let edit = SubmenuBuilder::new(app, "Edit")
+        .item(&item("undo", "Undo", Some("CmdOrCtrl+Z"))?)
+        .item(&item("redo", "Redo", Some(redo_accel))?)
+        .separator()
         .item(&PredefinedMenuItem::cut(app, None)?)
         .item(&PredefinedMenuItem::copy(app, None)?)
         .item(&PredefinedMenuItem::paste(app, None)?)
         .item(&PredefinedMenuItem::select_all(app, None)?)
+        .build()?;
+
+    let fullscreen_accel = if is_mac { "Ctrl+Super+F" } else { "F11" };
+    let view = SubmenuBuilder::new(app, "View")
+        .item(&item("fullscreen", "Toggle Full Screen", Some(fullscreen_accel))?)
         .build()?;
 
     let help = SubmenuBuilder::new(app, "Help")
@@ -98,9 +110,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, recent: &[String]) -> tauri::Result
             .separator()
             .item(&exit)
             .build()?;
-        MenuBuilder::new(app).items(&[&app_menu, &file, &edit, &help]).build()
+        MenuBuilder::new(app).items(&[&app_menu, &file, &edit, &view, &help]).build()
     } else {
-        MenuBuilder::new(app).items(&[&file, &edit, &help]).build()
+        MenuBuilder::new(app).items(&[&file, &edit, &view, &help]).build()
     }
 }
 

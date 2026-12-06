@@ -35,6 +35,7 @@ import {
   MENU_EVENT,
   modKeyLabel,
   shortcutAction,
+  type ActionSource,
   type MenuAction,
 } from "./lib/menu";
 import ClipGrid, { deviceOptionLabel } from "./components/ClipGrid";
@@ -43,7 +44,13 @@ import DevicesPanel from "./components/DevicesPanel";
 import MetadataModal from "./components/MetadataModal";
 import PreviewPane, { type PlayerPrefs } from "./components/PreviewPane";
 import { useBackgroundPreviews, type PreviewJob } from "./lib/previews";
-import { applyTrimAction, setClipRanges, type TrimAction } from "./lib/trim";
+import {
+  applyTrimAction,
+  setClipRanges,
+  TRIM_ACTION_LABELS,
+  type TrimAction,
+} from "./lib/trim";
+import { emptyHistory, record, redo, undo, type History } from "./lib/history";
 import Modal, { isModalOpen } from "./components/Modal";
 import ShortcutsModal from "./components/ShortcutsModal";
 import StatusBar from "./components/StatusBar";
@@ -80,6 +87,22 @@ function savePref(key: string, value: boolean) {
   }
 }
 
+const NON_TEXT_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "color", "file"]);
+
+/**
+ * True for a field where Ctrl+Z means "undo my typing": text inputs,
+ * textareas, editable content. Not selects, checkboxes or buttons, where
+ * Ctrl+Z should undo the project edit just made with them.
+ */
+function isTextEntry(el: Element | null): boolean {
+  if (!el) return false;
+  if (el instanceof HTMLTextAreaElement) return true;
+  if (el instanceof HTMLInputElement) return !NON_TEXT_INPUTS.has(el.type);
+  return !!el.closest("[contenteditable]");
+}
+
+const textFieldFocused = () => isTextEntry(document.activeElement);
+
 /** Seconds that Shift+Left/Right jump in the preview. */
 const SEEK_STEP = 5;
 
@@ -98,7 +121,13 @@ function emptyProject(): Project {
 export default function App() {
   const [project, setProject] = useState<Project | null>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
+  // The project as last saved or opened; unsaved = anything else. Undoing
+  // back to exactly that state makes the project clean again.
+  const [savedProject, setSavedProject] = useState<Project | null>(null);
+  const dirty = project !== null && project !== savedProject;
+  const [history, setHistory] = useState<History>(emptyHistory);
+  /** Brief status-bar message, e.g. what was just undone. */
+  const [notice, setNotice] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const [lastFolder, setLastFolder] = useState<string | null>(null);
   const [importErrors, setImportErrors] = useState<ImportFileError[]>([]);
@@ -119,6 +148,11 @@ export default function App() {
   const [backgroundPaused, setBackgroundPaused] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   useEffect(() => savePref("preview.visible", showPreview), [showPreview]);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 3000);
+    return () => clearTimeout(t);
+  }, [notice]);
   useEffect(() => {
     savePref("preview.autoplay", playerPrefs.autoplay);
     savePref("preview.skipCuts", playerPrefs.skipCuts);
@@ -229,8 +263,11 @@ export default function App() {
 
   // ---- File actions ---------------------------------------------------------
 
+  /** Shows a new, opened or imported project; edit history starts afresh. */
   function showProject(next: Project) {
     setProject(next);
+    setHistory(emptyHistory());
+    setNotice(null);
     setFilter("all");
     setDeviceFilter(ALL_DEVICES);
     setSelectedClipId(null); // the effect above selects the first clip
@@ -242,10 +279,11 @@ export default function App() {
 
   async function handleNew() {
     if (!(await confirmDiscard("Start a new project"))) return;
-    showProject(emptyProject());
+    const empty = emptyProject();
+    showProject(empty);
+    setSavedProject(empty); // nothing worth saving yet
     setProjectPath(null);
     setImportErrors([]);
-    setDirty(false); // nothing worth saving yet
   }
 
   async function handleImport() {
@@ -265,7 +303,7 @@ export default function App() {
       showProject(outcome.project);
       setImportErrors(outcome.errors);
       setProjectPath(null); // a fresh import hasn't been saved anywhere yet
-      setDirty(true);
+      setSavedProject(null);
     } catch (err) {
       setFailure(`Import failed: ${err}`);
     } finally {
@@ -285,9 +323,11 @@ export default function App() {
     setBusy("saving");
     setFailure(null);
     try {
-      setProject(await saveProject(project, path));
+      const saved = await saveProject(project, path); // stamped with modifiedAt
+      // Edits made while saving stay (and stay unsaved).
+      setProject((current) => (current === project ? saved : current));
+      setSavedProject(saved);
       setProjectPath(path);
-      setDirty(false);
       rememberRecent(path);
     } catch (err) {
       setFailure(`Save failed: ${err}`);
@@ -300,10 +340,11 @@ export default function App() {
     setBusy("loading");
     setFailure(null);
     try {
-      showProject(await loadProject(path));
+      const loaded = await loadProject(path);
+      showProject(loaded);
+      setSavedProject(loaded);
       setProjectPath(path);
       setImportErrors([]); // import errors belong to an import run, not the file
-      setDirty(false);
       rememberRecent(path);
     } catch (err) {
       setFailure(`Couldn't open ${path}: ${err}`);
@@ -345,12 +386,22 @@ export default function App() {
 
   // ---- Menu & app shortcuts -----------------------------------------------
 
+  async function toggleFullscreen() {
+    const w = getCurrentWindow();
+    await w.setFullscreen(!(await w.isFullscreen())).catch(() => {});
+  }
+
+  async function exitFullscreen() {
+    const w = getCurrentWindow();
+    if (await w.isFullscreen().catch(() => false)) await w.setFullscreen(false).catch(() => {});
+  }
+
   const shouldRun = useRef(createActionDeduper()).current;
-  const actionHandler = useRef<(a: MenuAction) => void>(() => {});
-  actionHandler.current = (a: MenuAction) => {
-    if (!shouldRun(a)) return; // same action via both menu accelerator and keydown
-    const fileAction = a.action !== "shortcuts" && a.action !== "about" && a.action !== "exit";
-    if (fileAction && busy) return;
+  const actionHandler = useRef<(a: MenuAction, source: ActionSource) => void>(() => {});
+  actionHandler.current = (a: MenuAction, source: ActionSource) => {
+    if (!shouldRun(a, source)) return; // one key press seen by both menu and webview
+    const anytime = ["shortcuts", "about", "exit", "fullscreen"].includes(a.action);
+    if (!anytime && busy) return;
     switch (a.action) {
       case "new":
         return void handleNew();
@@ -372,23 +423,61 @@ export default function App() {
         return setModal((m) => (m === "shortcuts" ? null : "shortcuts"));
       case "about":
         return void openAbout();
+      case "fullscreen":
+        return void toggleFullscreen();
+      case "undo":
+      case "redo":
+        // Edit > Undo while typing in a field undoes the typing, as usual.
+        if (textFieldFocused()) return void document.execCommand(a.action);
+        return a.action === "undo" ? handleUndo() : handleRedo();
     }
   };
   useEffect(() => {
-    const unlisten = listen<MenuAction>(MENU_EVENT, (e) => actionHandler.current(e.payload));
+    const unlisten = listen<MenuAction>(MENU_EVENT, (e) => actionHandler.current(e.payload, "menu"));
     return () => void unlisten.then((fn) => fn());
   }, []);
 
   // ---- Culling ------------------------------------------------------------
 
-  /** Applies a project-level edit, marking the project unsaved if it changed. */
-  function updateProject(edit: (p: Project) => Project) {
+  /**
+   * Makes `next` the current project, recording the previous state for undo.
+   * `label` names the edit ("Reject clip"); `clipId` is the clip it touched,
+   * selected again when the edit is undone or redone. Edits sharing a
+   * `coalesceKey` in quick succession (a drag, typing a name) undo as one.
+   */
+  function commit(next: Project, label: string, clipId: string | null, coalesceKey: string | null = null) {
+    if (!project || next === project) return;
+    setHistory((h) => record(h, { project, selectedClipId: clipId, label }, coalesceKey, Date.now()));
+    setProject(next);
+  }
+
+  /** Applies a project-level edit (devices, clock offsets). */
+  function updateProject(edit: (p: Project) => Project, label: string, coalesceKey: string | null = null) {
+    if (project) commit(edit(project), label, null, coalesceKey);
+  }
+
+  function handleUndo() {
     if (!project) return;
-    const next = edit(project);
-    if (next !== project) {
-      setProject(next);
-      setDirty(true);
-    }
+    const step = undo(history, project);
+    if (!step) return setNotice("Nothing to undo");
+    restoreStep(step.restore.project, step.restore.selectedClipId);
+    setHistory(step.history);
+    setNotice(`Undid: ${step.restore.label}`);
+  }
+
+  function handleRedo() {
+    if (!project) return;
+    const step = redo(history, project);
+    if (!step) return setNotice("Nothing to redo");
+    restoreStep(step.restore.project, step.restore.selectedClipId);
+    setHistory(step.history);
+    setNotice(`Redid: ${step.restore.label}`);
+  }
+
+  function restoreStep(next: Project, clipId: string | null) {
+    setProject(next);
+    // Show the clip whose change was undone, so the effect is visible.
+    if (clipId && next.clips.some((c) => c.id === clipId)) setSelectedClipId(clipId);
   }
 
   /**
@@ -396,17 +485,20 @@ export default function App() {
    * clip (fast culling). If the edit hides the clip under the current
    * filters, selection moves to a neighbour so it never lands on nothing.
    */
-  function editClip(clipId: string, edit: (p: Project) => Project, advance: boolean) {
+  function editClip(
+    clipId: string,
+    edit: (p: Project) => Project,
+    advance: boolean,
+    label: string,
+    coalesceKey: string | null = null,
+  ) {
     if (!project) return;
     const next = edit(project);
     const changed = next !== project;
     const updated = next.clips.find((c) => c.id === clipId);
     const leavesView = changed && !!updated && !clipPassesFilters(updated, filter, deviceFilter);
     const i = visibleOrder.indexOf(clipId);
-    if (changed) {
-      setProject(next);
-      setDirty(true);
-    }
+    commit(next, label, clipId, coalesceKey);
     if (advance || leavesView) {
       const after = visibleOrder[i + 1] ?? (leavesView ? visibleOrder[i - 1] ?? null : clipId);
       setSelectedClipId(after);
@@ -414,7 +506,7 @@ export default function App() {
   }
 
   const setInclude = (clipId: string, include: boolean, advance: boolean) =>
-    editClip(clipId, (p) => setClipInclude(p, clipId, include), advance);
+    editClip(clipId, (p) => setClipInclude(p, clipId, include), advance, include ? "Keep clip" : "Reject clip");
 
   function toggleInclude(clipId: string) {
     const clip = project?.clips.find((c) => c.id === clipId);
@@ -422,7 +514,7 @@ export default function App() {
   }
 
   const assignDevice = (clipId: string, deviceId: string | null, advance = false) =>
-    editClip(clipId, (p) => assignClipDevice(p, clipId, deviceId), advance);
+    editClip(clipId, (p) => assignClipDevice(p, clipId, deviceId), advance, "Assign device");
 
   /** Trims the clip at the preview player's playhead. */
   function trimSelected(action: TrimAction) {
@@ -432,21 +524,25 @@ export default function App() {
     if (!Number.isFinite(duration) || duration <= 0) return;
     const clipId = selectedItem.clip.id;
     const ranges = applyTrimAction(action, selectedItem.clip.inOutRanges, video.currentTime, duration);
-    editClip(clipId, (p) => setClipRanges(p, clipId, ranges), false);
+    editClip(clipId, (p) => setClipRanges(p, clipId, ranges), false, TRIM_ACTION_LABELS[action]);
   }
 
   const setCapturedAt = (clipId: string, iso: string | null) =>
-    editClip(clipId, (p) => setClipCapturedAt(p, clipId, iso), false);
+    editClip(
+      clipId,
+      (p) => setClipCapturedAt(p, clipId, iso),
+      false,
+      iso === null ? "Use recorded time" : "Set date & time",
+    );
 
   function handleAddDevice(): string {
     const { project: next, deviceId } = addDevice(project!, "New device");
-    setProject(next);
-    setDirty(true);
+    commit(next, "Add device", null);
     return deviceId;
   }
 
   function handleRemoveDevice(deviceId: string) {
-    updateProject((p) => removeDevice(p, deviceId));
+    updateProject((p) => removeDevice(p, deviceId), "Remove device");
     if (deviceFilter === deviceId) setDeviceFilter(ALL_DEVICES);
   }
 
@@ -456,12 +552,23 @@ export default function App() {
   keyHandler.current = (e: KeyboardEvent) => {
     const typing = !!(e.target as HTMLElement).closest("input, textarea, select, [contenteditable]");
     const action = shortcutAction(e, typing);
+    if ((action === "undo" || action === "redo") && isTextEntry(e.target as Element)) {
+      // Undo inside a text field undoes the typing (the browser's own).
+      // Registering the press makes the native menu's copy of it a no-op;
+      // if the menu got there first, don't let the browser undo twice.
+      if (!shouldRun({ action }, "key")) e.preventDefault();
+      return;
+    }
     if (action) {
       e.preventDefault();
-      actionHandler.current({ action });
+      actionHandler.current({ action }, "key");
       return;
     }
     if (typing || isModalOpen()) return;
+    if (e.key === "Escape") {
+      void exitFullscreen();
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey || !project || busy || visibleOrder.length === 0) return;
 
     // Preview player: Shift+arrows seek, P plays/pauses, V shows/hides it.
@@ -664,9 +771,10 @@ export default function App() {
                 item={selectedItem}
                 prefs={playerPrefs}
                 onPrefsChange={setPlayerPrefs}
-                onSetRanges={(ranges) => {
+                onSetRanges={(ranges, label, gesture) => {
                   const clipId = selectedItem.clip.id;
-                  editClip(clipId, (p) => setClipRanges(p, clipId, ranges), false);
+                  const key = gesture ? `trim:${clipId}` : null;
+                  editClip(clipId, (p) => setClipRanges(p, clipId, ranges), false, label, key);
                 }}
                 videoRef={videoRef}
               />
@@ -690,6 +798,7 @@ export default function App() {
       <StatusBar
         projectName={projectName}
         dirty={dirty}
+        notice={notice}
         stats={stats}
         visibleCount={visibleOrder.length}
         importing={busy === "importing" ? { progress } : null}
@@ -711,9 +820,11 @@ export default function App() {
           <DevicesPanel
             devices={devices}
             counts={deviceCounts}
-            onRename={(id, nickname) => updateProject((p) => renameDevice(p, id, nickname))}
+            onRename={(id, nickname) =>
+              updateProject((p) => renameDevice(p, id, nickname), "Rename device", `rename:${id}`)
+            }
             onSetClockOffset={(id, seconds) =>
-              updateProject((p) => setDeviceClockOffset(p, id, seconds))
+              updateProject((p) => setDeviceClockOffset(p, id, seconds), "Change clock offset")
             }
             onAdd={handleAddDevice}
             onRemove={handleRemoveDevice}

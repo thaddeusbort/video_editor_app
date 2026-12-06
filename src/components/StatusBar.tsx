@@ -16,6 +16,8 @@ interface Props {
   /** File name of the open project; null = no project open. */
   projectName: string | null;
   dirty: boolean;
+  /** Brief message such as "Undid: Reject clip". */
+  notice: string | null;
   stats: CullStats;
   /** Clips shown under the current filters. */
   visibleCount: number;
@@ -50,6 +52,12 @@ export default function StatusBar(p: Props) {
       )}
 
       <span className="status-spacer" />
+
+      {p.notice && (
+        <span className="status-notice" role="status">
+          {p.notice}
+        </span>
+      )}
 
       {p.importing && <ImportStatus progress={p.importing.progress} />}
       {!p.importing && p.background?.active && (

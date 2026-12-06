@@ -10,6 +10,7 @@ import {
   moveEdge,
   normalizeRanges,
   playablePosition,
+  TRIM_ACTION_LABELS,
   type TrimAction,
 } from "../lib/trim";
 import { formatDuration } from "../lib/format";
@@ -37,7 +38,11 @@ interface Props {
   item: TimelineItem;
   prefs: PlayerPrefs;
   onPrefsChange: (prefs: PlayerPrefs) => void;
-  onSetRanges: (ranges: InOutRange[]) => void;
+  /**
+   * Replaces the clip's kept ranges. `label` names the edit for undo;
+   * `gesture` marks one step of a drag, which undo treats as a whole.
+   */
+  onSetRanges: (ranges: InOutRange[], label: string, gesture?: boolean) => void;
   videoRef: React.RefObject<HTMLVideoElement>;
 }
 
@@ -173,7 +178,10 @@ export default function PreviewPane({ item, prefs, onPrefsChange, onSetRanges, v
 
   function trim(action: TrimAction) {
     if (!duration || !ranges) return;
-    onSetRanges(applyTrimAction(action, ranges, videoRef.current?.currentTime ?? time, duration));
+    onSetRanges(
+      applyTrimAction(action, ranges, videoRef.current?.currentTime ?? time, duration),
+      TRIM_ACTION_LABELS[action],
+    );
   }
 
   const setPref = (patch: Partial<PlayerPrefs>) => onPrefsChange({ ...prefs, ...patch });
@@ -245,7 +253,7 @@ export default function PreviewPane({ item, prefs, onPrefsChange, onSetRanges, v
             duration={duration}
             time={time}
             onSeek={seek}
-            onChange={onSetRanges}
+            onChange={(r) => onSetRanges(r, "Trim clip", true)}
           />
           <div className="trim-row">
             <span className="trim-time">
@@ -272,7 +280,7 @@ export default function PreviewPane({ item, prefs, onPrefsChange, onSetRanges, v
               </button>
               <button
                 className="small"
-                onClick={() => onSetRanges([{ startSeconds: 0, endSeconds: duration }])}
+                onClick={() => onSetRanges([{ startSeconds: 0, endSeconds: duration }], "Reset trim")}
                 disabled={!trimmed}
                 title="Keep the whole clip again"
               >

@@ -2,6 +2,7 @@ import Modal from "./Modal";
 import { modKeyLabel } from "../lib/menu";
 
 const MOD = modKeyLabel(navigator.platform);
+const IS_MAC = MOD === "⌘";
 
 /**
  * Every keyboard shortcut in the app. Keep in sync with App.tsx and
@@ -55,6 +56,21 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { combos: [[MOD, "S"]], action: "Save" },
       { combos: [[MOD, "Shift", "S"]], action: "Save as" },
       { combos: [[MOD, "I"]], action: "Import folder" },
+    ],
+  },
+  {
+    title: "Edit & view",
+    rows: [
+      { combos: [[MOD, "Z"]], action: "Undo (in a text field: undo typing)" },
+      {
+        combos: IS_MAC ? [[MOD, "Shift", "Z"]] : [["Ctrl", "Y"], ["Ctrl", "Shift", "Z"]],
+        action: "Redo",
+      },
+      {
+        combos: IS_MAC ? [["Ctrl", "⌘", "F"], ["F11"]] : [["F11"]],
+        action: "Toggle full screen",
+      },
+      { combos: [["Esc"]], action: "Leave full screen" },
     ],
   },
   {

@@ -173,6 +173,14 @@ function sameRanges(a: InOutRange[], b: InOutRange[]): boolean {
 
 export type TrimAction = "in" | "out" | "split" | "remove";
 
+/** How each action is named in undo/redo messages. */
+export const TRIM_ACTION_LABELS: Record<TrimAction, string> = {
+  in: "Set in point",
+  out: "Set out point",
+  split: "Split clip",
+  remove: "Cut part",
+};
+
 /** Applies a keyboard/button trim action at playhead `t`. */
 export function applyTrimAction(
   action: TrimAction,
